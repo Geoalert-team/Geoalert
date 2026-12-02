@@ -5,6 +5,7 @@ import ReportsAnalytics from '../ReportsAnalytics';
 import { reportsApi } from '../../api/reportApi';
 import { historyApi } from '../../api/historyApi';
 import { downloadCsv } from '../../utils/csv';
+import { ymd } from './filters';
 
 jest.mock('../../components/Navbar/PublicNavbar', () => () => null);
 jest.mock('../../api/reportApi', () => ({
@@ -98,7 +99,10 @@ test('three sections; only the open one loads', async () => {
   expect(el.querySelector('h1').textContent).toBe('Reports & Analytics');
   expect(tabs(el).map((t) => t.textContent)).toEqual(['Summary', 'Operations', 'Prediction models']);
   expect(reportsApi.summary).toHaveBeenCalledTimes(1);
-  expect(reportsApi.summary).toHaveBeenCalledWith({ date_from: '2025-12-01', date_to: expect.any(String) });
+  // 12 months, counting this one: on 2026-11-24 that starts 2025-12-01
+  const today = new Date();
+  const twelveMonths = ymd(new Date(today.getFullYear(), today.getMonth() - 11, 1));
+  expect(reportsApi.summary).toHaveBeenCalledWith({ date_from: twelveMonths, date_to: expect.any(String) });
   expect(reportsApi.analytics).not.toHaveBeenCalled();
   await act(async () => { tabs(el)[1].click(); });
   expect(reportsApi.analytics).toHaveBeenCalledTimes(1);
