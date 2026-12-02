@@ -269,6 +269,29 @@ class UserDetailView(APIView):
         return Response({'message': 'User deactivated successfully'})
 
 
+class UnlockUserView(APIView):
+    """
+    POST /api/admin-dashboard/users/<id>/unlock/
+    Lifts a lock or a block from wrong passwords (apps/accounts/lockout.py)
+    and starts the count again; the password is unchanged. System Admin only.
+    """
+    permission_classes = [IsAuthenticated, IsSystemAdmin]
+
+    def post(self, request, pk):
+        from apps.accounts import lockout
+        try:
+            user = User.objects.get(pk=pk)
+        except User.DoesNotExist:
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        was = 'blocked' if lockout.is_blocked(user) else 'locked' if user.is_locked() else 'not locked'
+        lockout.clear(user)
+        user.save(update_fields=['failed_login_count', 'locked_until'])
+        log_action(request.user, 'UNLOCK_ACCOUNT', 'user', user.id,
+                   f'Unlocked {user.email} (was {was})', request)
+        return Response({'message': f'{user.full_name} can sign in again.'})
+
+
 class ResetPasswordView(APIView):
     """
     POST /api/admin-dashboard/users/<id>/reset-password/

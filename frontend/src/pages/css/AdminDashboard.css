@@ -287,6 +287,10 @@ button.adm-system:hover { border-color: var(--adm-line-strong); }
 .adm-status.is-inactive .adm-status-dot { background: #b7c0cd; }
 .adm-status.is-pending { color: var(--warn); }
 .adm-status.is-pending .adm-status-dot { background: transparent; border: 2px solid currentColor; width: 9px; height: 9px; box-sizing: border-box; }
+.adm-status.is-blocked { color: var(--bad); }
+.adm-status.is-blocked .adm-status-dot { background: var(--bad); }
+.adm-status.is-locked { color: var(--warn); }
+.adm-status.is-locked .adm-status-dot { background: currentColor; }
 
 .adm-row-actions { display: flex; gap: 2px; justify-content: flex-end; }
 

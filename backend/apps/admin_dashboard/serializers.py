@@ -59,17 +59,27 @@ class UserListSerializer(serializers.ModelSerializer):
     assigned_barangay = BarangayOptionSerializer(read_only=True)
     # True until the owner chooses a password from their invite email
     invite_pending = serializers.SerializerMethodField()
+    # 'blocked' (waits for an admin to unlock it), 'locked' (for a while,
+    # after wrong passwords) or '' (apps/accounts/lockout.py)
+    lock_state = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'full_name', 'first_name', 'middle_initial', 'last_name', 'suffix',
             'email', 'phone', 'employee_id', 'position',
-            'role', 'assigned_barangay', 'is_active', 'invite_pending', 'last_login', 'created_at',
+            'role', 'assigned_barangay', 'is_active', 'invite_pending', 'lock_state', 'locked_until',
+            'last_login', 'created_at',
         ]
 
     def get_invite_pending(self, obj):
         return is_pending(obj)
+
+    def get_lock_state(self, obj):
+        from apps.accounts.lockout import is_blocked
+        if is_blocked(obj):
+            return 'blocked'
+        return 'locked' if obj.is_locked() else ''
 
 
 class UserWriteSerializer(serializers.ModelSerializer):

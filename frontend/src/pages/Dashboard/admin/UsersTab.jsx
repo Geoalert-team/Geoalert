@@ -139,6 +139,7 @@ export default function UsersTab({ users, roles, currentUser, loading, onChanged
       if (statusFilter === 'active' && !(u.is_active && !u.invite_pending)) return false;
       if (statusFilter === 'pending' && !(u.is_active && u.invite_pending)) return false;
       if (statusFilter === 'inactive' && u.is_active) return false;
+      if (statusFilter === 'locked' && !u.lock_state) return false;
       if (!q) return true;
       return [u.full_name, u.email, u.position, u.employee_id, u.phone, u.assigned_barangay?.name]
         .some((v) => (v || '').toLowerCase().includes(q));
@@ -226,6 +227,9 @@ export default function UsersTab({ users, roles, currentUser, loading, onChanged
       } else if (kind === 'activate') {
         await adminApi.users.update(user.id, { is_active: true });
         notify(`${user.full_name} can sign in again.`);
+      } else if (kind === 'unlock') {
+        await adminApi.users.unlock(user.id);
+        notify(`${user.full_name} can sign in again.`);
       }
       setConfirm(null);
       onChanged();
@@ -264,6 +268,7 @@ export default function UsersTab({ users, roles, currentUser, loading, onChanged
             <option value="active">Active</option>
             <option value="pending">Invite pending</option>
             <option value="inactive">Inactive</option>
+            <option value="locked">Locked or blocked</option>
           </select>
           <button type="button" className="adm-btn adm-btn-primary adm-toolbar-cta" onClick={() => setEditing({})}>
             <Icon name="plus" size={16} strokeWidth={2.5} />
@@ -340,7 +345,7 @@ export default function UsersTab({ users, roles, currentUser, loading, onChanged
                     </td>
                     <td><RoleBadge role={u.role} /></td>
                     <td className="adm-nowrap">{u.assigned_barangay?.name || <span className="adm-muted">—</span>}</td>
-                    <td><StatusBadge active={u.is_active} pending={u.invite_pending} /></td>
+                    <td><StatusBadge active={u.is_active} pending={u.invite_pending} lock={u.lock_state} /></td>
                     <td className="adm-nowrap adm-muted" title={u.last_login ? new Date(u.last_login).toLocaleString() : undefined}>
                       {timeAgo(u.last_login)}
                     </td>
@@ -352,6 +357,17 @@ export default function UsersTab({ users, roles, currentUser, loading, onChanged
                         {u.is_active && u.invite_pending && (
                           <button type="button" className="adm-icon-btn" title="Resend invite" aria-label={`Resend invite to ${u.full_name}`} onClick={() => setConfirm({ kind: 'resend', user: u })}>
                             <Icon name="mail" size={16} />
+                          </button>
+                        )}
+                        {u.lock_state && (
+                          <button
+                            type="button"
+                            className="adm-icon-btn adm-icon-btn-good"
+                            title={u.lock_state === 'blocked' ? 'Unlock blocked account' : 'Unlock account'}
+                            aria-label={`Unlock ${u.full_name}`}
+                            onClick={() => setConfirm({ kind: 'unlock', user: u })}
+                          >
+                            <Icon name="unlock" size={16} />
                           </button>
                         )}
                         <button type="button" className="adm-icon-btn" title="Reset password" aria-label={`Reset password for ${u.full_name}`} onClick={() => setConfirm({ kind: 'reset', user: u })}>
@@ -433,6 +449,12 @@ export default function UsersTab({ users, roles, currentUser, loading, onChanged
               title: 'Activate account?',
               message: `${confirm.user.full_name} will be able to sign in again with their existing password.`,
               confirmLabel: 'Activate',
+            },
+            unlock: {
+              title: 'Unlock account?',
+              message: `${confirm.user.full_name} was ${confirm.user.lock_state === 'blocked'
+                ? 'blocked after three rounds of wrong passwords' : 'locked after wrong passwords'}. Unlocking lets them sign in with their existing password and starts the count again. If you aren't sure it was them, reset the password instead.`,
+              confirmLabel: 'Unlock',
             },
           }[confirm.kind]}
         />

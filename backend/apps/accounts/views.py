@@ -22,7 +22,6 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 
 
-from datetime import timedelta
 
 
 from django.contrib.auth.tokens import default_token_generator
@@ -45,21 +44,20 @@ from utils.system_settings import get_setting
 # public map can't fill up and flush (utils/security_cache.py)
 cache = SecurityCacheProxy()
 
-# F1 lockout: this many wrong passwords locks the account for a while. A
-# System Administrator sets both from the configuration panel
-# (utils/system_settings.py).
+# F1 lockout: every few wrong passwords lock the account, for longer each
+# round, and the third round blocks it until a System Administrator unlocks
+# it (apps/accounts/lockout.py). A System Administrator sets how many and the
+# first lock's minutes from the configuration panel (utils/system_settings.py).
+from apps.accounts import lockout  # noqa: E402
+from apps.accounts.lockout import lock_minutes, max_failed_logins  # noqa: E402,F401
 
 
-def max_failed_logins():
-    return get_setting('auth.max_failed_logins')
-
-
-def lock_minutes():
-    return get_setting('auth.lock_minutes')
-
-
-def locked_response():
-    return {'error': f'Account locked. Try again in {lock_minutes()} minutes.'}
+def log_failure(request, user, outcome, what):
+    """The audit entry for a wrong password or a round of wrong codes, and the admins' notice of a block."""
+    action = {'blocked': 'ACCOUNT_BLOCKED', 'locked': 'ACCOUNT_LOCKED'}.get(outcome and outcome[0], 'LOGIN_FAILED')
+    log_event(request, action, 'app_user', user.id, f'{user.email}: {what}{lockout.describe(outcome)}', user=user)
+    if outcome and outcome[0] == 'blocked':
+        lockout.tell_admins(user)
 
 # Wrong 2FA codes allowed in one login attempt before it is cancelled.
 MAX_2FA_TRIES = 5
@@ -85,22 +83,24 @@ def _spend_a_password_check(password):
 
 def _unknown_email_locked(email):
     """
-    Lock unknown emails exactly like real ones.
+    Lock unknown emails exactly like real ones: the refusal to send, or None.
 
     Only real accounts could ever answer "Account locked", so trying an
     address five times revealed whether it had an account. Unknown
-    addresses now count failures too (in the cache, there is no row) and
-    lock the same way.
+    addresses count failures too (in the cache, there is no row) and climb
+    the same ladder (lockout.step), up to the same "blocked" answer.
     """
     key = f'geoalert:login-fail:{email.strip().lower()}'
+    now = timezone.now()
     try:
-        fails = cache.get(key, 0)
-        if fails >= max_failed_logins():
-            return True
-        cache.set(key, fails + 1, lock_minutes() * 60)
+        count, until = cache.get(key) or (0, None)
+        if until is not None and until > now:
+            return lockout.refusal(until, now)
+        count, until, _ = lockout.step(count, until, now)
+        cache.set(key, (count, until), 60 * 60 * 24 * 30)
     except Exception:
         pass  # a cache outage must not stop anyone signing in
-    return False
+    return None
 
 def _count_ip_failure(request, email):
     if login_throttle.record_failure(request):
@@ -207,22 +207,19 @@ class LoginView(APIView):
         except User.DoesNotExist:
             _spend_a_password_check(password)
             _count_ip_failure(request, email)
-            if _unknown_email_locked(email):
+            refused = _unknown_email_locked(email)
+            if refused:
                 log_event(request, 'LOGIN_BLOCKED_LOCKED', 'app_user', '', f'{email} (no such account)')
-                return Response(locked_response(), status=status.HTTP_423_LOCKED)
+                return Response(refused, status=status.HTTP_423_LOCKED)
             log_event(request, 'LOGIN_FAILED', 'app_user', '', f'{email} (no such account)')
             return Response(INVALID, status=status.HTTP_401_UNAUTHORIZED)
 
-        # A lock that has run out starts the count again, instead of
-        # re-locking on the very next mistake.
-        if user.locked_until and not user.is_locked():
-            user.failed_login_count = 0
-            user.locked_until = None
-            user.save(update_fields=['failed_login_count', 'locked_until'])
-
+        # A lock that has run out keeps its count, so the next round locks
+        # for longer; a full round of new mistakes is still needed first
+        # (lockout.step), and a day after the lock ran out it is forgotten.
         if user.is_locked():
             log_event(request, 'LOGIN_BLOCKED_LOCKED', 'app_user', user.id, user.email, user=user)
-            return Response(locked_response(), status=status.HTTP_423_LOCKED)
+            return Response(lockout.refusal(user.locked_until), status=status.HTTP_423_LOCKED)
 
         # Authenticate
         auth_user = authenticate(request, username=email, password=password)
@@ -234,17 +231,8 @@ class LoginView(APIView):
             if invite.is_pending(user):
                 _spend_a_password_check(password)
             _count_ip_failure(request, email)
-            user.failed_login_count += 1
-            locked_now = user.failed_login_count >= max_failed_logins()
-            if locked_now:
-                user.locked_until = timezone.now() + timedelta(minutes=lock_minutes())
-            user.save(update_fields=['failed_login_count', 'locked_until'])
-            log_event(
-                request, 'ACCOUNT_LOCKED' if locked_now else 'LOGIN_FAILED', 'app_user', user.id,
-                f'{user.email}: wrong password ({user.failed_login_count} in a row)'
-                + (f'; locked for {lock_minutes()} minutes' if locked_now else ''),
-                user=user,
-            )
+            outcome = lockout.record_failure(user)
+            log_failure(request, user, outcome, f'wrong password ({user.failed_login_count} in a row)')
             return Response(INVALID, status=status.HTTP_401_UNAUTHORIZED)
 
         # Password is correct. Without 2FA that is a full sign-in: reset the
@@ -254,8 +242,7 @@ class LoginView(APIView):
         # `auth_user`, not the earlier `user`, since authenticate() may have
         # rehashed the password in the DB and `user` was loaded before that.
         if not auth_user.two_factor_enabled:
-            auth_user.failed_login_count = 0
-            auth_user.locked_until = None
+            lockout.clear(auth_user)
             auth_user.save(update_fields=['failed_login_count', 'locked_until'])
 
         # If 2FA is on, stop here — don't start a logged-in session yet.
@@ -325,7 +312,7 @@ class TwoFactorVerifyView(APIView):
         if user.is_locked():
             _end_pending(request)
             log_event(request, 'LOGIN_BLOCKED_LOCKED', 'app_user', user.id, f'{user.email} (2FA step)', user=user)
-            return Response(locked_response(), status=status.HTTP_423_LOCKED)
+            return Response(lockout.refusal(user.locked_until), status=status.HTTP_423_LOCKED)
 
         step = _code_step(user.two_factor_secret, serializer.validated_data['code'])
         replayed = step is not None and not _claim_step(user, step)
@@ -341,17 +328,13 @@ class TwoFactorVerifyView(APIView):
             wrong = _count_2fa_failure(user)
             locked_now = False
             if (wrong is not None and wrong % MAX_2FA_TRIES == 0) or (wrong is None and tries >= MAX_2FA_TRIES):
-                user.failed_login_count += 1
-                locked_now = user.failed_login_count >= max_failed_logins()
+                outcome = lockout.record_failure(user)
+                locked_now = outcome is not None
                 if locked_now:
-                    user.locked_until = timezone.now() + timedelta(minutes=lock_minutes())
-                user.save(update_fields=['failed_login_count', 'locked_until'])
-                log_event(
-                    request, 'ACCOUNT_LOCKED' if locked_now else 'TWO_FACTOR_TOO_MANY', 'app_user', user.id,
-                    f'{user.email}: {MAX_2FA_TRIES} wrong 2FA codes'
-                    + (f'; locked for {lock_minutes()} minutes' if locked_now else ''),
-                    user=user,
-                )
+                    log_failure(request, user, outcome, f'{MAX_2FA_TRIES} wrong 2FA codes')
+                else:
+                    log_event(request, 'TWO_FACTOR_TOO_MANY', 'app_user', user.id,
+                              f'{user.email}: {MAX_2FA_TRIES} wrong 2FA codes', user=user)
             if tries >= MAX_2FA_TRIES:
                 _end_pending(request)
                 return Response(
@@ -360,7 +343,7 @@ class TwoFactorVerifyView(APIView):
                 )
             if locked_now:
                 _end_pending(request)
-                return Response(locked_response(), status=status.HTTP_423_LOCKED)
+                return Response(lockout.refusal(user.locked_until), status=status.HTTP_423_LOCKED)
             request.session['pending_2fa_tries'] = tries
             log_event(request, 'TWO_FACTOR_FAILED', 'app_user', user.id,
                       f'{user.email}: ' + ('2FA code already used' if replayed else 'wrong 2FA code')
@@ -378,8 +361,7 @@ class TwoFactorVerifyView(APIView):
             pass
         user.last_login = timezone.now()
         # Password and code both right: now the failed sign-ins are cleared
-        user.failed_login_count = 0
-        user.locked_until = None
+        lockout.clear(user)
         user.save(update_fields=['last_login', 'failed_login_count', 'locked_until'])
         login(request, user)
         start_session_clock(request)
@@ -723,8 +705,7 @@ class PasswordResetConfirmView(APIView):
 
         user.set_password(new_password)
         user.must_change_password = False
-        user.failed_login_count = 0
-        user.locked_until = None
+        lockout.clear(user, keep_block=True)
         user.save()
         log_event(request, 'PASSWORD_RESET_DONE', 'app_user', user.id, user.email, user=user)
         return Response({'message': DONE_REPLY})

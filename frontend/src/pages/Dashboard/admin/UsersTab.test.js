@@ -4,7 +4,7 @@ import UsersTab from './UsersTab';
 import { adminApi } from '../../../api/adminApi';
 
 jest.mock('../../../api/adminApi', () => ({
-  adminApi: { users: { create: jest.fn(), update: jest.fn(), resendInvite: jest.fn(), resetPassword: jest.fn() } },
+  adminApi: { users: { create: jest.fn(), update: jest.fn(), resendInvite: jest.fn(), resetPassword: jest.fn(), unlock: jest.fn() } },
 }));
 // The form itself has its own tests; here it only hands a filled-in payload back
 jest.mock('./UserFormModal', () => ({
@@ -70,6 +70,21 @@ test('a pending account says so and can be sent a new invite; an active one cann
   await click(button(document.body, 'Resend invite'));
   expect(adminApi.users.resendInvite).toHaveBeenCalledWith('p1');
   expect(notify).toHaveBeenCalledWith('Sent a new invite to juan@example.com.');
+});
+
+test('a blocked account says so and an admin can unlock it; others have no Unlock', async () => {
+  adminApi.users.unlock.mockResolvedValue({ message: 'ok' });
+  const blocked = { ...active, id: 'b1', full_name: 'Ben Cruz', lock_state: 'blocked' };
+  const { el, notify, onChanged } = await render({ users: [pending, active, blocked] });
+  expect(rowOf(el, 'Ben').textContent).toContain('Blocked');
+  expect(rowOf(el, 'Ana').querySelector('[aria-label="Unlock Ana Reyes"]')).toBeNull();
+
+  await click(rowOf(el, 'Ben').querySelector('[aria-label="Unlock Ben Cruz"]'));
+  expect(document.body.textContent).toContain('blocked after three rounds of wrong passwords');
+  await click(button(document.body, 'Unlock'));
+  expect(adminApi.users.unlock).toHaveBeenCalledWith('b1');
+  expect(notify).toHaveBeenCalledWith('Ben Cruz can sign in again.');
+  expect(onChanged).toHaveBeenCalled();
 });
 
 test('the status filter separates pending accounts from active ones', async () => {

@@ -39,6 +39,9 @@ export const adminApi = {
     // Email a new set-your-password link to an account still waiting for one
     resendInvite: (id) =>
       client.post(`/api/admin-dashboard/users/${id}/resend-invite/`).then((r) => r.data),
+    // Lift a lock or block from wrong passwords; the password stays
+    unlock: (id) =>
+      client.post(`/api/admin-dashboard/users/${id}/unlock/`).then((r) => r.data),
   },
 
   logs: (params) =>

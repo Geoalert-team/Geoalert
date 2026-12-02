@@ -163,6 +163,7 @@ const PATHS = {
   plus: <path d="M12 5v14M5 12h14" />,
   edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>,
   key: <><circle cx="7.5" cy="15.5" r="5.5" /><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3" /></>,
+  unlock: <><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 9.9-1" /></>,
   power: <><path d="M18.4 6.6a9 9 0 1 1-12.8 0" /><path d="M12 2v10" /></>,
   refresh: <><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16" /><path d="M3 12A9 9 0 0 1 18.5 5.7L21 8" /><path d="M21 3v5h-5M3 21v-5h5" /></>,
   x: <path d="M18 6 6 18M6 6l12 12" />,
@@ -212,8 +213,12 @@ export function RoleBadge({ role }) {
 }
 
 // A deactivated account reads Inactive even if its invite was never used
-export function StatusBadge({ active, pending = false }) {
-  const [cls, label] = !active ? ['is-inactive', 'Inactive'] : pending ? ['is-pending', 'Invite pending'] : ['is-active', 'Active'];
+// lock: 'blocked' or 'locked' after wrong passwords (backend apps/accounts/lockout.py), or ''
+export function StatusBadge({ active, pending = false, lock = '' }) {
+  const [cls, label] = !active ? ['is-inactive', 'Inactive']
+    : lock === 'blocked' ? ['is-blocked', 'Blocked']
+      : lock === 'locked' ? ['is-locked', 'Locked']
+        : pending ? ['is-pending', 'Invite pending'] : ['is-active', 'Active'];
   return (
     <span className={`adm-status ${cls}`}>
       <span className="adm-status-dot" />
