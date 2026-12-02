@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { hazardsApi } from '../../api/hazardsApi';
 import { historyApi } from '../../api/historyApi';
 import ZoneReports from './ZoneReports';
+import CountGrid from './CountGrid';
 import {
-  FATALITIES, INJURED, bfpLabel, emptyFigures, figuresErrors, figuresPayload, groupTotal, withCategory,
+  FATALITIES, INJURED, bfpLabel, emptyFigures, figuresErrors, figuresPayload, withCategory,
 } from './fireClose';
 
 /**
@@ -16,45 +17,6 @@ import {
 
 function Err({ text }) {
   return text ? <span className="db-bfp-err">{text}</span> : null;
-}
-
-// Firefighter and civilian rows, male / female / total columns: the
-// spreadsheet's Injured (I-N) or Fatalities (O-T) block
-function CountGrid({ title, groups, form, errors, onChange, idPrefix }) {
-  const rows = [['Firefighter', groups.firefighter], ['Civilian', groups.civilian]];
-  return (
-    <fieldset className="db-bfp-grid">
-      <legend>{title}</legend>
-      <span />
-      <span className="db-bfp-col">Male</span>
-      <span className="db-bfp-col">Female</span>
-      <span className="db-bfp-col">Total</span>
-      {rows.map(([label, [male, female]]) => (
-        <React.Fragment key={label}>
-          <span className="db-bfp-row">{label}</span>
-          {[male, female].map((key, i) => (
-            <input
-              key={key}
-              id={`${idPrefix}-${key}`}
-              type="number"
-              min="0"
-              step="1"
-              inputMode="numeric"
-              placeholder="—"
-              aria-label={`${title}: ${label.toLowerCase()}, ${i ? 'female' : 'male'}`}
-              aria-invalid={Boolean(errors[key])}
-              value={form[key]}
-              onChange={(e) => onChange(key, e.target.value)}
-            />
-          ))}
-          <output className="db-bfp-total" aria-label={`${title}: ${label.toLowerCase()}, total`}>
-            {groupTotal(form, [male, female]) === '' ? '—' : groupTotal(form, [male, female])}
-          </output>
-        </React.Fragment>
-      ))}
-      <Err text={[...groups.firefighter, ...groups.civilian].map((k) => errors[k]).find(Boolean)} />
-    </fieldset>
-  );
 }
 
 export default function CloseFireForm({ zoneId, title, onCancel, onResolved }) {

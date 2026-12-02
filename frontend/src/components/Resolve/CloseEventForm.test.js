@@ -56,20 +56,29 @@ test('the sub category is required before resolving', async () => {
   expect(hazardsApi.update).not.toHaveBeenCalled();
 });
 
-test('a complete form resolves the zone with the figures, blanks as null', async () => {
+test('a complete form resolves the zone with the figures a fire is closed with, blanks as null', async () => {
   hazardsApi.update.mockResolvedValue({ id: 'z1', status: 'Resolved' });
   const onResolved = jest.fn();
   const el = await render('Flood', onResolved);
+  // Responder and civilian rows, by sex, as the fire form has (Firefighter there)
+  expect([...el.querySelectorAll('.db-bfp-row')].map((r) => r.textContent))
+    .toEqual(['Responder', 'Civilian', 'Responder', 'Civilian']);
   type(el, '#db-ev-sub', 'FLASH FLOOD');
   type(el, '#db-ev-cause', 'Heavy rain');
-  type(el, '#db-ev-fatalities', '0');
+  type(el, '#db-ev-fat-fatal_civ_male', '0');
+  type(el, '#db-ev-inj-injured_civ_female', '3');
+  type(el, '#db-ev-damage', '25000');
+  type(el, '#db-ev-structures', '6');
   type(el, '#db-ev-families_affected', '70');
   type(el, '#db-ev-summary', 'Mud on the wharf road.');
   click(el, 'Resolve and file');
   await act(async () => { click(el, 'Yes, resolve it'); });
   expect(hazardsApi.update).toHaveBeenCalledWith('z1', {
     status: 'Resolved', hazard_subcategory: 'FLASH FLOOD', cause: 'Heavy rain',
-    injured: null, fatalities: 0, families_affected: 70, persons_affected: null, summary: 'Mud on the wharf road.',
+    injured_ff_male: null, injured_ff_female: null, injured_civ_male: null, injured_civ_female: 3,
+    fatal_ff_male: null, fatal_ff_female: null, fatal_civ_male: 0, fatal_civ_female: null,
+    structures_affected: 6, families_affected: 70, persons_affected: null, damage_cost: 25000,
+    summary: 'Mud on the wharf road.',
   });
   expect(onResolved).toHaveBeenCalledWith({ id: 'z1', status: 'Resolved' });
 });

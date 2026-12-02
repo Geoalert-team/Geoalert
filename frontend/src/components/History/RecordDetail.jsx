@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { historyApi } from '../../api/historyApi';
 import ZoneReports from '../Resolve/ZoneReports';
 import { FATALITIES, INJURED, bfpLabel } from '../Resolve/fireClose';
-import { COUNTS as EVENT_COUNTS } from '../Resolve/eventClose';
+import { AFFECTED, COUNTS as EVENT_COUNTS } from '../Resolve/eventClose';
 
 /**
  * One history record in full, opened from the history page or a past
@@ -42,19 +42,28 @@ function total(record, keys) {
 
 const COUNT_KEYS = [...INJURED.firefighter, ...INJURED.civilian, ...FATALITIES.firefighter, ...FATALITIES.civilian];
 
+const has = (record, keys) => keys.some((k) => record[k] !== null && record[k] !== undefined);
+const isFire = (record) => (record.hazard_type_detail?.name || '').toLowerCase() === 'fire';
+
 // A fire closed with the BFP figures, or imported from the BFP log
 export function hasBfpFigures(record) {
-  return Boolean(record.alarm_level || record.property_category)
-    || [...COUNT_KEYS, 'damage_cost', 'structures_affected'].some((k) => record[k] !== null && record[k] !== undefined);
+  return isFire(record) && (Boolean(record.alarm_level || record.property_category)
+    || has(record, [...COUNT_KEYS, 'damage_cost', 'structures_affected']));
+}
+
+// Injured and dead by sex, damage or structures: how a flood or landslide is
+// resolved now, as a fire is closed
+function hasSplitFigures(record) {
+  return has(record, [...COUNT_KEYS, 'damage_cost', 'structures_affected']);
 }
 
 // A flood or landslide resolved with the log's figures, or imported from the log
 export function hasEventFigures(record) {
-  return Boolean(record.hazard_subcategory || record.cause)
-    || EVENT_COUNTS.some(({ key }) => record[key] !== null && record[key] !== undefined);
+  return !isFire(record) && (Boolean(record.hazard_subcategory || record.cause)
+    || has(record, EVENT_COUNTS.map(({ key }) => key)) || hasSplitFigures(record));
 }
 
-function CountTable({ caption, groups, record }) {
+function CountTable({ caption, groups, record, responder = 'Firefighter' }) {
   return (
     <table className="db-bfp-table">
       <caption>{caption}</caption>
@@ -62,7 +71,7 @@ function CountTable({ caption, groups, record }) {
         <tr><th scope="col"><span className="db-sr">Who</span></th><th scope="col">Male</th><th scope="col">Female</th><th scope="col">Total</th></tr>
       </thead>
       <tbody>
-        {[['Firefighter', groups.firefighter], ['Civilian', groups.civilian]].map(([label, [male, female]]) => (
+        {[[responder, groups.firefighter], ['Civilian', groups.civilian]].map(([label, [male, female]]) => (
           <tr key={label}>
             <th scope="row">{label}</th>
             <td>{cell(record[male])}</td>
@@ -183,10 +192,22 @@ export default function RecordDetail({ recordId, onClose }) {
                   <dt>Hazard type</dt>
                   <dd>{record.hazard_subcategory ? `${type.toUpperCase()} – ${record.hazard_subcategory}` : 'not recorded'}</dd>
                   <dt>Cause</dt><dd>{record.cause || 'not recorded'}</dd>
-                  {EVENT_COUNTS.map(({ key, label }) => (
+                  {/* An imported record has the log's totals; one resolved here the
+                      injured and dead by sex instead, shown in the tables below */}
+                  {(hasSplitFigures(record) ? AFFECTED : EVENT_COUNTS).map(({ key, label }) => (
                     <React.Fragment key={key}><dt>{label}</dt><dd>{counted(record[key])}</dd></React.Fragment>
                   ))}
+                  {hasSplitFigures(record) && (<>
+                    {'damage_cost' in record && <><dt>Damage</dt><dd>{money(record.damage_cost)}</dd></>}
+                    <dt>Structures</dt><dd>{counted(record.structures_affected)}</dd>
+                  </>)}
                 </dl>
+                {hasSplitFigures(record) && COUNT_KEYS.every((k) => k in record) && (
+                  <div className="db-bfp-tables">
+                    <CountTable caption="Injured" groups={INJURED} record={record} responder="Responder" />
+                    <CountTable caption="Fatalities" groups={FATALITIES} record={record} responder="Responder" />
+                  </div>
+                )}
               </section>
             )}
 

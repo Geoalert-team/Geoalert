@@ -5,6 +5,7 @@ Each (event, barangay) becomes one history record, linked to a purok where the
 sheet names one that is on the purok list.
 """
 import tempfile
+from decimal import Decimal
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -170,15 +171,23 @@ class CloseFieldsTests(SimpleTestCase):
         self.assertEqual((fields['hazard_subcategory'], errors), ('', {}))
 
     def test_counts_are_whole_numbers_and_blank_is_not_counted(self):
-        fields, errors = fl.close_fields({'hazard_subcategory': 'LANDSLIDE', 'injured': 2, 'fatalities': '0',
+        # Injured and dead by responder and civilian, male and female, as a fire is closed
+        fields, errors = fl.close_fields({'hazard_subcategory': 'LANDSLIDE', 'injured_civ_male': 2,
+                                          'fatal_civ_female': '1', 'injured_ff_female': '0',
+                                          'damage_cost': '15,000', 'structures_affected': '3',
                                           'families_affected': '', 'persons_affected': None}, 'Landslide')
         self.assertEqual(errors, {})
-        self.assertEqual((fields['injured'], fields['fatalities'], fields['families_affected'],
-                          fields['persons_affected'], fields['total_casualties']), (2, 0, None, None, 2))
-        _, errors = fl.close_fields({'hazard_subcategory': 'LANDSLIDE', 'injured': '-1', 'persons_affected': '2.5'},
-                                    'Landslide')
-        self.assertEqual(errors, {'injured': 'Enter a whole number, 0 or more.',
-                                  'persons_affected': 'Enter a whole number, 0 or more.'})
+        self.assertEqual((fields['injured_civ_male'], fields['fatal_civ_female'], fields['injured_ff_female'],
+                          fields['injured_ff_male'], fields['families_affected'], fields['persons_affected'],
+                          fields['total_casualties']), (2, 1, 0, None, None, None, 3))
+        self.assertEqual((fields['damage_cost'], fields['structures_affected']), (Decimal('15000'), 3))
+        # The log's own totals are for imports; the form doesn't set them
+        self.assertNotIn('injured', fields)
+        _, errors = fl.close_fields({'hazard_subcategory': 'LANDSLIDE', 'injured_civ_male': '-1',
+                                     'persons_affected': '2.5', 'damage_cost': 'abc'}, 'Landslide')
+        self.assertEqual(errors, {'injured_civ_male': 'Enter a whole number, 0 or more.',
+                                  'persons_affected': 'Enter a whole number, 0 or more.',
+                                  'damage_cost': 'Enter an amount in pesos, 0 or more.'})
 
     def test_nobody_counted_is_no_casualty_total(self):
         fields, _ = fl.close_fields({'hazard_subcategory': 'LANDSLIDE'}, 'Landslide')

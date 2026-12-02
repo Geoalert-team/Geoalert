@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { hazardsApi } from '../../api/hazardsApi';
 import { historyApi } from '../../api/historyApi';
 import ZoneReports from './ZoneReports';
+import CountGrid from './CountGrid';
+import { FATALITIES, INJURED } from './fireClose';
 import {
-  CAUSE_MAX, COUNTS, emptyEventFigures, eventFiguresErrors, eventFiguresPayload, subcategoriesFor,
+  AFFECTED, CAUSE_MAX, emptyEventFigures, eventFiguresErrors, eventFiguresPayload, subcategoriesFor,
 } from './eventClose';
 
 /**
@@ -127,27 +129,61 @@ export default function CloseEventForm({ zoneId, title, hazardType, onCancel, on
         <Err text={errors.cause} />
       </label>
 
-      {[COUNTS.slice(0, 2), COUNTS.slice(2)].map((pair) => (
-        <div className="db-field-row" key={pair[0].key}>
-          {pair.map(({ key, label }) => (
-            <label className="db-field" htmlFor={`db-ev-${key}`} key={key}>
-              {label}
-              <input
-                id={`db-ev-${key}`}
-                type="number"
-                min="0"
-                step="1"
-                inputMode="numeric"
-                placeholder="—"
-                value={form[key]}
-                onChange={(e) => set(key, e.target.value)}
-                aria-invalid={Boolean(errors[key])}
-              />
-              <Err text={errors[key]} />
-            </label>
-          ))}
-        </div>
-      ))}
+      {/* Who was hurt or killed, as a fire is closed: responders and civilians, by sex */}
+      <CountGrid title="Injured" groups={INJURED} form={form} errors={errors} onChange={set}
+        idPrefix="db-ev-inj" responder="Responder" />
+      <CountGrid title="Fatalities" groups={FATALITIES} form={form} errors={errors} onChange={set}
+        idPrefix="db-ev-fat" responder="Responder" />
+
+      <div className="db-field-row">
+        <label className="db-field" htmlFor="db-ev-damage">
+          Estimated cost of damage (PHP)
+          <input
+            id="db-ev-damage"
+            inputMode="decimal"
+            placeholder="—"
+            value={form.damage_cost}
+            onChange={(e) => set('damage_cost', e.target.value)}
+            aria-invalid={Boolean(errors.damage_cost)}
+          />
+          <Err text={errors.damage_cost} />
+        </label>
+        <label className="db-field" htmlFor="db-ev-structures">
+          Affected structures
+          <input
+            id="db-ev-structures"
+            type="number"
+            min="0"
+            step="1"
+            inputMode="numeric"
+            placeholder="—"
+            value={form.structures_affected}
+            onChange={(e) => set('structures_affected', e.target.value)}
+            aria-invalid={Boolean(errors.structures_affected)}
+          />
+          <Err text={errors.structures_affected} />
+        </label>
+      </div>
+
+      <div className="db-field-row">
+        {AFFECTED.map(({ key, label }) => (
+          <label className="db-field" htmlFor={`db-ev-${key}`} key={key}>
+            {label}
+            <input
+              id={`db-ev-${key}`}
+              type="number"
+              min="0"
+              step="1"
+              inputMode="numeric"
+              placeholder="—"
+              value={form[key]}
+              onChange={(e) => set(key, e.target.value)}
+              aria-invalid={Boolean(errors[key])}
+            />
+            <Err text={errors[key]} />
+          </label>
+        ))}
+      </div>
 
       <label className="db-field" htmlFor="db-ev-summary">
         Impact / description

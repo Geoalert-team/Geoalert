@@ -52,8 +52,9 @@ SUBCATEGORIES = {
 }
 CAUSE_MAX = 200
 SOURCE_MAX = 300
-# Close form key -> HistoricalRecord field, for the counts J-M
-CLOSE_COUNTS = ('injured', 'fatalities', 'families_affected', 'persons_affected')
+# Counts the close form asks besides the injured and dead by sex (which use
+# the BFP log's fields, bfp.CASUALTY_FIELDS, as closing a fire does)
+CLOSE_COUNTS = ('structures_affected', 'families_affected', 'persons_affected')
 
 
 def _text(value):
@@ -278,7 +279,10 @@ def close_fields(data, hazard):
     (fields, errors) for resolving a hazard of this type (its name): the
     HistoricalRecord values from the close form, and {field: message} for
     what is missing or wrong. A type with no sub category list (anything but
-    a flood or landslide) is not asked for one. The server's side of
+    a flood or landslide) is not asked for one. The injured and dead are
+    asked as a fire's are, by responder and civilian, male and female, with
+    the damage and the affected structures; the log's own injured and
+    fatalities totals stay for imported records. The server's side of
     eventClose.js, with the same words.
     """
     fields, errors = {}, {}
@@ -293,12 +297,15 @@ def close_fields(data, hazard):
     if len(fields['cause']) > CAUSE_MAX:
         errors['cause'] = f'Keep the cause under {CAUSE_MAX} characters.'
 
-    for key in CLOSE_COUNTS:
+    for key in (*bfp.CASUALTY_FIELDS, *CLOSE_COUNTS):
         fields[key], ok = bfp._whole(data.get(key))
         if not ok:
             errors[key] = 'Enter a whole number, 0 or more.'
+    fields['damage_cost'], ok = bfp._pesos(data.get('damage_cost'))
+    if not ok:
+        errors['damage_cost'] = 'Enter an amount in pesos, 0 or more.'
 
-    known = [fields[k] for k in ('injured', 'fatalities') if fields[k] is not None]
+    known = [fields[k] for k in bfp.CASUALTY_FIELDS if fields[k] is not None]
     fields['total_casualties'] = sum(known) if known else None
     fields['summary'] = (data.get('summary') or '').strip()
     return fields, errors

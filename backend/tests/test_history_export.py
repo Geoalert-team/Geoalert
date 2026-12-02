@@ -77,6 +77,13 @@ class LogRowTests(SimpleTestCase):
         self.assertEqual(row[8:20], [None, None, None, None, None, 3, None, None, None, None, None, 1])
         self.assertEqual(row[20:], [None, None, ''])
 
+    def test_a_flood_resolved_in_geoalert_fills_the_split_as_a_fire_does(self):
+        row = log_row(record('Flood', hazard_subcategory='FLASH FLOOD', damage_cost=Decimal('25000'),
+                             structures_affected=6, total_casualties=3,
+                             **{**COUNTS, 'injured_civ_female': 2, 'fatal_ff_male': 1}))
+        self.assertEqual(row[8:20], [None, None, None, None, 2, 2, 1, None, 1, None, None, None])
+        self.assertEqual(row[20:], [Decimal('25000'), 6, ''])
+
     def test_with_no_address_the_puroks_and_barangay_are_the_location(self):
         row = log_row(record('Landslide', puroks=['Purok Banana'], barangay='Jaclupan'))
         self.assertEqual(col(row, 'F'), 'PUROK BANANA, BRGY JACLUPAN')

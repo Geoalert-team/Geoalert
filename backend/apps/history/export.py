@@ -88,8 +88,12 @@ def _is_fire(record):
 
 
 def _counts(record, fire):
-    """Columns I-T."""
-    if fire:
+    """
+    Columns I-T. A fire, and a flood or landslide resolved in GeoAlert, have
+    the injured and dead by sex; an imported flood or landslide has the log's
+    totals only.
+    """
+    if fire or any(getattr(record, k) is not None for k in bfp.CASUALTY_FIELDS):
         ffm, fff, cm, cf, dffm, dfff, dcm, dcf = (getattr(record, k) for k in bfp.CASUALTY_FIELDS)
         injured, dead = _total(cm, cf), _total(dcm, dcf)
         known = _total(ffm, fff, cm, cf, dffm, dfff, dcm, dcf)

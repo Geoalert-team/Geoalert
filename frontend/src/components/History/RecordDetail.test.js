@@ -70,6 +70,35 @@ test('a flood record has no BFP section and no barangay report without a zone', 
   expect(reportsApi.forZone).not.toHaveBeenCalled();
 });
 
+test('a flood resolved in GeoAlert shows its figures by responder and civilian, as a fire does', async () => {
+  const flood = {
+    ...FIRE, hazard_type_detail: { name: 'Flood' }, property_category: '', property_subcategory: '', alarm_level: '',
+    hazard_subcategory: 'FLASH FLOOD', cause: 'Heavy rain', injured: null, fatalities: null,
+    families_affected: 70, persons_affected: null, damage_cost: '25000.00', structures_affected: 6,
+    injured_civ_male: null, injured_civ_female: 3, fatal_civ_male: 0, total_casualties: 3,
+  };
+  const el = await render(() => Promise.resolve(flood));
+  expect(section(el, 'BFP fire figures')).toBeUndefined();
+  expect(dl(section(el, 'Flood figures'))).toEqual({
+    'Hazard type': 'FLOOD – FLASH FLOOD', Cause: 'Heavy rain', 'Families affected': '70',
+    'Persons affected': 'not counted', Damage: '₱25,000.00', Structures: '6',
+  });
+  const rows = [...el.querySelectorAll('.db-bfp-table tbody tr')].map((tr) => tr.textContent);
+  expect(rows).toEqual(['Responder———', 'Civilian—33', 'Responder———', 'Civilian0—0']);
+});
+
+test("an imported flood keeps the log's injured and fatalities totals", async () => {
+  const imported = {
+    ...FIRE, hazard_type_detail: { name: 'Flood' }, property_category: '', property_subcategory: '', alarm_level: '',
+    hazard_subcategory: 'RIVER OVERFLOW', cause: '', injured: 2, fatalities: 0, families_affected: 357,
+    persons_affected: 1200, damage_cost: null, structures_affected: null,
+    injured_civ_male: null, injured_civ_female: null, fatal_civ_male: null,
+  };
+  const el = await render(() => Promise.resolve(imported));
+  expect(dl(section(el, 'Flood figures'))).toMatchObject({ Injured: '2', Fatalities: '0', 'Families affected': '357' });
+  expect(el.querySelector('.db-bfp-table')).toBeNull();
+});
+
 test('a record whose source names the spot shows its map point and where the point comes from', async () => {
   const flood = {
     ...FIRE, hazard_type_detail: { name: 'Flood' }, hazard_zone: null, puroks: ['Sitio Paglaom'],
