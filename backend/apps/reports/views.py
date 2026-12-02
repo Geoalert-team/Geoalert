@@ -3,14 +3,14 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import status
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
 
 from apps.hazards.models import HazardZone, HazardAlert
 from apps.history.models import HistoricalRecord
 from apps.reports.filters import (
     FilterError, criteria_text, day_end, day_start, filter_records, parse_report_filters,
 )
-from utils.permissions import IsDRRMOOfficer
+from utils.permissions import IsAnalyticsViewer, IsDRRMOOfficer
 from utils.audit import log_event
 
 from django.utils import timezone
@@ -20,7 +20,7 @@ from apps.reports.serializers import (
     IncidentReportCreateSerializer,
     IncidentReportReviewSerializer,
 )
-from utils.permissions import BFP_ROLE, IsBarangayPersonnel, IsBFPPersonnel
+from utils.permissions import BFP_HAZARDS, BFP_ROLE, IsBarangayPersonnel, IsBFPPersonnel, handles, refused_text
 from apps.hazards.alerts import tell_bfp_of_report
 
 
@@ -113,7 +113,7 @@ class ReportPrintedView(APIView):
     first. That way the audit log shows which reports left the system, in
     what form, by whom and with what filters.
     """
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    permission_classes = [IsAuthenticated, IsAnalyticsViewer]
     REPORTS = {
         'hazard-summary': 'Hazard Summary',
         'response-status': 'Response Status',
@@ -229,11 +229,13 @@ class IncidentReportListCreateView(APIView):
     GET  /api/reports/incidents/   → List reports
          Barangay Personnel see only their own submissions.
          DRRMO Officer / System Admin see all submissions.
-         BFP Personnel see every fire report, read-only: on their
-         dashboard as soon as it is sent, and in the close form.
+         BFP Personnel see every fire and flood report, which they
+         decide, as soon as it is sent, and every report they filed
+         themselves (a landslide one is the DRRMO's to decide).
          ?hazard_zone=<id> narrows to the reports linked to that zone.
     POST /api/reports/incidents/   → Submit a new report
-         Barangay Personnel only.
+         Barangay Personnel for their barangay; BFP Personnel any type
+         in any barangay.
     """
     permission_classes = [IsAuthenticated, IsBarangayPersonnel | IsBFPPersonnel]
 
@@ -250,7 +252,8 @@ class IncidentReportListCreateView(APIView):
         if role == 'Barangay_Personnel':
             reports = reports.filter(submitted_by=request.user)
         elif role == BFP_ROLE:
-            reports = reports.filter(hazard_type__name__iexact='fire')
+            reports = reports.filter(Q(hazard_type__name__iregex=rf'^({"|".join(BFP_HAZARDS)})$')
+                                     | Q(submitted_by=request.user))
 
         status_filter = request.query_params.get('status')
         if status_filter:
@@ -290,9 +293,6 @@ class IncidentReportListCreateView(APIView):
         )
 
     def post(self, request):
-        if request.user.role.name == BFP_ROLE:
-            return Response({'error': 'Only barangay personnel submit incident reports.'},
-                            status=status.HTTP_403_FORBIDDEN)
         # request.data covers both JSON and multipart/form-data, so a report
         # with photos and one without arrive through the same path. DRF's
         # MultiPartParser is on by default; nothing here needs to know which
@@ -305,6 +305,8 @@ class IncidentReportListCreateView(APIView):
         # for another one would alert, and be counted against, a place they
         # don't represent. An older account with no barangay set is let
         # through, as alert routing already does for such accounts.
+        # BFP personnel report any hazard anywhere in the city; they decide
+        # the fires and floods, and a landslide goes to the DRRMO
         own = request.user.assigned_barangay
         chosen = serializer.validated_data.get('barangay')
         if (request.user.role and request.user.role.name == 'Barangay_Personnel'
@@ -326,10 +328,9 @@ class IncidentReportListCreateView(APIView):
             f'{getattr(report.barangay, "name", "no barangay")}, {report.photos.count()} photo(s)',
         )
 
-        # BFP hears of a fire as soon as a barangay reports it, not only once
-        # DRRMO has validated it and put it on the map
-        if report.hazard_type and report.hazard_type.name.lower() == 'fire':
-            tell_bfp_of_report(report)
+        # The BFP hears of a fire or flood as soon as it is reported: it is
+        # theirs to decide (tell_bfp_of_report skips other types)
+        tell_bfp_of_report(report)
 
         return Response(
             IncidentReportSerializer(report, context={'request': request}).data,
@@ -340,16 +341,19 @@ class IncidentReportListCreateView(APIView):
 class IncidentReportReviewView(APIView):
     """
     PATCH /api/reports/incidents/<id>/review/
-    DRRMO Officer / System Admin only.
+    BFP Personnel for a flood; DRRMO Officer / System Admin any other type.
     Body: { "status": "Validated" | "Rejected", "review_note": "..." }
     """
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    permission_classes = [IsAuthenticated, IsBFPPersonnel]
 
     def patch(self, request, pk):
         try:
-            report = IncidentReport.objects.get(pk=pk)
+            report = IncidentReport.objects.select_related('hazard_type').get(pk=pk)
         except IncidentReport.DoesNotExist:
             return Response({'error': 'Report not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not handles(request.user, report.hazard_type):
+            return Response({'error': refused_text(report.hazard_type)},
+                            status=status.HTTP_403_FORBIDDEN)
 
         # A fire report has one way to be decided, which also puts it on the
         # map: POST .../decide/ (apps/reports/decide_views.py)

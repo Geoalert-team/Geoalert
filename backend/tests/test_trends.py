@@ -200,14 +200,14 @@ class TrendsApiTests(TestCase):
                 self.assertEqual(res.status_code, 400)
                 self.assertEqual(res.json(), {'error': message})
 
-    def test_only_drrmo_and_admin(self):
-        for name in ('Barangay_Personnel', 'BFP_Personnel'):
+    def test_drrmo_admin_and_bfp_only(self):
+        for name, allowed in (('Barangay_Personnel', False), ('BFP_Personnel', True)):
             user = User.objects.create_user(email=f'{name}@test.ph', password='x', full_name=name,
                                             role=Role.objects.get_or_create(name=name)[0],
                                             assigned_barangay=self.home)
             client = APIClient()
             client.force_login(user)
-            self.assertEqual(client.get(URL).status_code, 403, name)
+            self.assertEqual(client.get(URL).status_code, 200 if allowed else 403, name)
         self.assertEqual(APIClient().get(URL).status_code, 403)
 
     def test_partial_buckets(self):

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { hazardsApi } from '../../api/hazardsApi';
+import { useAuth } from '../../context/AuthContext';
 import ResolveHazardForm from './ResolveHazardForm';
 import RetractHazardForm from './RetractHazardForm';
 
@@ -20,16 +21,24 @@ function zoneType(props) {
 
 /**
  * Drop-in dashboard card: lists the hazard zones that are still active and
- * lets DRRMO resolve any of them. Fetches its own data and styles itself
- * with db- classes from Dashboard.css — no extra stylesheet.
+ * lets the officer resolve or withdraw any of them. Fetches its own data and
+ * styles itself with db- classes from Dashboard.css — no extra stylesheet.
  *
  * Props:
  *   onResolved()  optional — called after a successful resolve so the
  *                 parent dashboard can refresh its own counters
- *   fireOnly      the BFP dashboard's card: active fires only, resolved
- *                 with the BFP figures, and no withdrawing (DRRMO's call)
+ *   types         hazard type names to list, e.g. the BFP's ['Fire', 'Flood'];
+ *                 left out, every type with DRRMO's totals and withdrawn list
+ *
+ * Resolve and Withdraw show only on the zones this account processes
+ * (utils/roles.js): on a fire or flood the DRRMO only assists, so its card
+ * lists them without the buttons.
  */
-export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
+export default function ActiveZonesCard({ onResolved, types = null }) {
+  // Without a signed-in account (a test, say) every zone keeps its buttons
+  const canHandle = useAuth()?.canHandle || (() => true);
+  const only = types ? types.map((t) => t.toLowerCase()) : null;
+  const typesKey = only ? only.join(',') : '';
   const [zones, setZones] = useState([]);
   const [resolvedTotal, setResolvedTotal] = useState(null);
   const [withdrawn, setWithdrawn] = useState(null); // { count, results } or null
@@ -50,7 +59,7 @@ export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
         id: f.id ?? f.properties?.id,
         ...f.properties,
       }));
-      setZones(fireOnly ? all.filter((z) => zoneType(z).toLowerCase() === 'fire') : all);
+      setZones(typesKey ? all.filter((z) => typesKey.split(',').includes(zoneType(z).toLowerCase())) : all);
     } catch {
       setZones([]);
     } finally {
@@ -58,7 +67,7 @@ export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
     }
 
     // The totals and the withdrawn list below are DRRMO's
-    if (fireOnly) return;
+    if (typesKey) return;
 
     // Resolved zones never come back from /api/hazards/ (it filters to
     // Active), so the running total needs its own call.
@@ -78,7 +87,7 @@ export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
     } catch {
       setWithdrawn(null);
     }
-  }, [fireOnly]);
+  }, [typesKey]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -98,7 +107,10 @@ export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
     onResolved?.();
   }
 
-  const noun = fireOnly ? 'fire' : 'zone';
+  const filterTypes = only || ['flood', 'fire', 'landslide'];
+  // One type: "fire"; several of the BFP's: "hazard"; every type: "zone"
+  const noun = only?.length === 1 ? only[0] : only ? 'hazard' : 'zone';
+  const title = only?.length === 1 ? `Active ${noun}s` : only ? 'Active fires and floods' : 'Active hazard zones';
   const query = filter.trim().toLocaleLowerCase();
   const filteredZones = zones.filter((z) => {
     const matchesType = hazardFilter === 'all' || zoneType(z).toLocaleLowerCase().includes(hazardFilter);
@@ -113,7 +125,7 @@ export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
 
   return (
     <div className="db-card db-active-zones">
-      <h2>{fireOnly ? 'Active fires' : 'Active hazard zones'}</h2>
+      <h2>{title}</h2>
       <p className="db-card-sub">
         {loading
           ? 'Loading…'
@@ -126,9 +138,9 @@ export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
 
       {!loading && zones.length > 0 && (
         <div className="db-active-zones-filter">
-          {!fireOnly && (
+          {filterTypes.length > 1 && (
             <div className="db-active-zone-types" role="group" aria-label="Filter active zones by hazard type">
-              {['all', 'flood', 'fire', 'landslide'].map((type) => (
+              {['all', ...filterTypes].map((type) => (
                 <button
                   key={type}
                   type="button"
@@ -149,7 +161,7 @@ export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
                 value={filter}
                 onChange={(e) => { setFilter(e.target.value); setPage(1); }}
                 placeholder="Barangay or severity"
-                aria-label={`Search active ${fireOnly ? 'fires' : 'hazard zones'} by barangay or severity`}
+                aria-label={`Search active ${noun === 'zone' ? 'hazard zones' : `${noun}s`} by barangay or severity`}
               />
             </label>
             <span className="db-active-zones-count">
@@ -160,9 +172,9 @@ export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
       )}
 
       {!loading && zones.length === 0 ? (
-        <p className="db-empty">{fireOnly ? 'No fires are active right now.' : 'No hazard zones are active right now.'}</p>
+        <p className="db-empty">{noun === 'zone' ? 'No hazard zones are active right now.' : `No ${noun}s are active right now.`}</p>
       ) : !loading && filteredZones.length === 0 ? (
-        <p className="db-empty">No active {noun}s match the {fireOnly ? 'search' : 'selected filters'}. Try another {fireOnly ? 'barangay or severity' : 'type or search'}.</p>
+        <p className="db-empty">No active {noun}s match the selected filters. Try another type or search.</p>
       ) : (
         <div className="db-list">
           {pageZones.map((z) => (
@@ -173,28 +185,31 @@ export default function ActiveZonesCard({ onResolved, fireOnly = false }) {
                   <Link className="db-btn db-btn-outline db-btn-sm" to={`/map?zone=${z.id}`}>
                     View Map
                   </Link>
-                  <button
-                    type="button"
-                    className="db-btn db-btn-outline db-btn-sm"
-                    onClick={() => setTarget({ id: z.id, title: zoneLabel(z), type: zoneType(z), mode: 'resolve' })}
-                  >
-                    Resolve
-                  </button>
-                  {!fireOnly && (
-                    <button
-                      type="button"
-                      className="db-btn db-btn-outline db-btn-sm"
-                      onClick={() => setTarget({ id: z.id, title: zoneLabel(z), mode: 'retract' })}
-                      title="Published by mistake — withdraw without filing a historical record"
-                    >
-                      Withdraw
-                    </button>
+                  {canHandle(zoneType(z)) && (
+                    <>
+                      <button
+                        type="button"
+                        className="db-btn db-btn-outline db-btn-sm"
+                        onClick={() => setTarget({ id: z.id, title: zoneLabel(z), type: zoneType(z), mode: 'resolve' })}
+                      >
+                        Resolve
+                      </button>
+                      <button
+                        type="button"
+                        className="db-btn db-btn-outline db-btn-sm"
+                        onClick={() => setTarget({ id: z.id, title: zoneLabel(z), mode: 'retract' })}
+                        title="Published by mistake — withdraw without filing a historical record"
+                      >
+                        Withdraw
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
               <div className="db-item-meta">
                 <span className={`db-chip ${CHIP[z.severity] || ''}`}>{z.severity}</span>
                 {' '}Active since {z.activated_at ? new Date(z.activated_at).toLocaleDateString() : 'unknown'}
+                {!canHandle(zoneType(z)) && ' · the BFP closes it'}
               </div>
             </div>
           ))}

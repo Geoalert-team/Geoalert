@@ -30,7 +30,7 @@ from apps.reports.filters import FilterError, criteria_text, filter_records, par
 from apps.reports.models import IncidentReport
 from apps.reports.trends import SEVERITIES, UNSPECIFIED, hazard_order, manila_date
 from utils.audit import log_event
-from utils.permissions import IsDRRMOOfficer
+from utils.permissions import IsAnalyticsViewer
 
 FIRE_CELLS = ('ff_male', 'ff_female', 'civ_male', 'civ_female')
 METRICS = {
@@ -102,7 +102,7 @@ class SummaryView(APIView):
     The shared filters (apps.reports.filters). Holdings are not filtered:
     they say what the system has. Logged as the Hazard Summary report.
     """
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    permission_classes = [IsAuthenticated, IsAnalyticsViewer]
 
     def get(self, request):
         try:

@@ -5,14 +5,34 @@ import BFPDashboard from './BFPDashboard';
 import { reportsApi } from '../../api/reportApi';
 
 jest.mock('../../components/Navbar/PublicNavbar', () => () => null);
-jest.mock('../../components/Resolve/ActiveZonesCard', () => () => null);
 jest.mock('../../components/History/RecordDetail', () => () => null);
+jest.mock('../../components/Map/ReportLocationMap', () => () => null);
+jest.mock('../../components/Map/PurokPreviewMap', () => () => null);
+jest.mock('../../context/AuthContext', () => ({
+  useAuth: () => ({ user: { full_name: 'Fire Officer', role: { name: 'BFP_Personnel' } } }),
+}));
+// The props each card and the form were given
+const mockSeen = {};
+jest.mock('../../components/Resolve/ActiveZonesCard', () => (props) => {
+  mockSeen.zones = props;
+  return null;
+});
+jest.mock('./IncidentReportForm', () => ({
+  __esModule: true,
+  BFP_POSITIONS: ['Fire Officer I'],
+  BFP_OFFICES: ['Talisay City Fire Station'],
+  default: (props) => {
+    mockSeen.form = props;
+    return <form data-testid="report-form" />;
+  },
+}));
 jest.mock('../../api/hazardsApi', () => ({
   hazardsApi: {
     list: () => Promise.resolve({
       features: [
         { id: 'z1', properties: { hazard_type_name: 'Fire', severity: 'Orange' } },
         { id: 'z2', properties: { hazard_type_name: 'Flood', severity: 'Red' } },
+        { id: 'z3', properties: { hazard_type_name: 'Landslide', severity: 'Red' } },
       ],
     }),
   },
@@ -24,9 +44,11 @@ jest.mock('../../api/reportApi', () => ({ reportsApi: { list: jest.fn() } }));
 
 const REPORTS = [
   { id: 'r1', status: 'Validated', hazard_zone: 'z1', description: 'House on fire',
-    barangay_details: { name: 'Zone 12' }, created_at: '2026-10-29T08:00:00Z', puroks: [], photos: [] },
-  { id: 'r2', status: 'Pending', hazard_zone: null, description: 'Smoke behind the market',
-    barangay_details: { name: 'Tabunok' }, created_at: '2026-10-29T09:00:00Z', puroks: [], photos: [] },
+    hazard_type_details: { name: 'Fire' }, barangay_details: { name: 'Zone 12' },
+    created_at: '2026-10-29T08:00:00Z', puroks: [], photos: [] },
+  { id: 'r2', status: 'Pending', hazard_zone: null, description: 'Knee-deep water on the highway',
+    hazard_type_details: { name: 'Flood' }, barangay_details: { name: 'Tabunok' },
+    created_at: '2026-10-29T09:00:00Z', puroks: [], photos: [] },
 ];
 
 beforeAll(() => { global.IS_REACT_ACT_ENVIRONMENT = true; });
@@ -41,40 +63,55 @@ async function render() {
   });
   return el;
 }
-const tab = (el, text) => [...el.querySelectorAll('[role="tab"]')].find((b) => b.textContent.startsWith(text));
+const metric = (el, label) => [...el.querySelectorAll('.adm-metric')]
+  .find((m) => m.textContent.includes(label)).querySelector('.adm-metric-value').textContent;
+const button = (el, text) => [...el.querySelectorAll('button')].find((b) => b.textContent.includes(text));
 
-test('fire reports waiting for DRRMO come first, read-only', async () => {
+test('counts the fires and floods on the map and the reports waiting for BFP', async () => {
   const el = await render();
-  const metric = [...el.querySelectorAll('.adm-metric')].find((m) => m.textContent.includes('Waiting for DRRMO'));
-  expect(metric.querySelector('.adm-metric-value').textContent).toBe('1');
-  const active = [...el.querySelectorAll('.adm-metric')].find((m) => m.textContent.includes('Active fires'));
-  expect(active.querySelector('.adm-metric-value').textContent).toBe('1');
+  expect(metric(el, 'Active fires and floods')).toBe('2');
+  expect(metric(el, 'Awaiting your review')).toBe('1');
+});
 
+test('BFP validates and pushes or rejects a waiting report itself', async () => {
+  const el = await render();
   const rows = el.querySelectorAll('.drm-report');
   expect(rows).toHaveLength(1);
-  expect(rows[0].textContent).toContain('Smoke behind the market');
-  expect(el.textContent).not.toMatch(/Validate|Reject/);
+  expect(rows[0].textContent).toContain('Knee-deep water on the highway');
+  expect(rows[0].textContent).toContain('Validate and push');
+  expect(rows[0].textContent).toContain('Reject');
 });
 
-test('every fire report, newest first, with the map for one that is on it', async () => {
-  const el = await render();
-  await act(async () => { tab(el, 'All fire reports').click(); });
-  const rows = [...el.querySelectorAll('.drm-report')];
-  expect(rows.map((r) => r.querySelector('.drm-report-desc').textContent))
-    .toEqual(['Smoke behind the market', 'House on fire']);
-  expect(rows[1].querySelector('a').getAttribute('href')).toBe('/map?zone=z1');
-  expect(rows[0].querySelector('a')).toBeNull();
+test('the active hazards card lists fires and floods', async () => {
+  await render();
+  expect(mockSeen.zones.types).toEqual(['Fire', 'Flood']);
 });
 
-test('a report waiting for DRRMO with a place opens on the map', async () => {
-  reportsApi.list.mockResolvedValueOnce([
-    { id: 'r3', status: 'Pending', hazard_zone: null, description: 'Fire near the chapel',
-      barangay_details: { name: 'Linao' }, created_at: '2026-10-29T10:00:00Z', photos: [],
-      puroks: [{ id: 7, name: 'Purok Mahogany', lat: 10.24, lng: 123.85 }] },
-  ]);
+test('File a report opens the form for every hazard type with BFP ranks', async () => {
   const el = await render();
-  const links = [...el.querySelector('.drm-report').querySelectorAll('a')];
-  expect(links.map((a) => a.textContent)).toEqual(['Show on map']);
-  expect(links[0].getAttribute('href')).toBe('/map?report=r3');
-  expect(el.querySelector('.drm-report').textContent).toContain('Not on the public map yet');
+  expect(el.querySelector('[data-testid="report-form"]')).toBeNull();
+  await act(async () => { button(el, 'File a report').click(); });
+  expect(el.querySelector('[data-testid="report-form"]')).not.toBeNull();
+  expect(mockSeen.form.types).toBeUndefined();
+  expect(mockSeen.form.positions).toEqual(['Fire Officer I']);
+
+  // Sending closes the form and reloads the list
+  reportsApi.list.mockClear();
+  await act(async () => { mockSeen.form.onSent('Flood'); });
+  expect(el.querySelector('[data-testid="report-form"]')).toBeNull();
+  expect(reportsApi.list).toHaveBeenCalled();
+});
+
+test('a landslide report the BFP filed is listed for the DRRMO to decide', async () => {
+  reportsApi.list.mockImplementation(() => Promise.resolve([
+    ...REPORTS,
+    { id: 'r3', status: 'Pending', hazard_zone: null, description: 'Rocks on the mountain road',
+      hazard_type_details: { name: 'Landslide' }, barangay_details: { name: 'Manipis' },
+      created_at: '2026-10-29T10:00:00Z', puroks: [], photos: [] },
+  ]));
+  const el = await render();
+  expect(metric(el, 'Awaiting your review')).toBe('1');
+  const row = [...el.querySelectorAll('.drm-report')].find((r) => r.textContent.includes('Rocks on the mountain road'));
+  expect(row.textContent).toContain('Sent to the DRRMO, which decides it.');
+  expect(row.textContent).not.toMatch(/Validate and push|Reject/);
 });

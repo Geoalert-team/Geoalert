@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { historyApi } from '../api/historyApi';
 import { barangaysApi } from '../api/barangaysApi';
 import { hazardsApi } from '../api/hazardsApi';
+import { BFP_HAZARDS, isBfp, isBfpHazard } from '../utils/roles';
 import './css/Dashboard.css';
 import './css/HistoricalData.css';
 
@@ -44,7 +45,7 @@ const PAGE_SIZE = 10;
  * are in Trend Analysis, which reads the same records.
  * DRRMO staff can export the filtered records in the BFP fire log's columns
  * (HistoryExport), picking the hazard types to include. BFP personnel see
- * and export the fires only; the server holds their export to fires too.
+ * and export the fires and floods they handle; the server holds them to those.
  * DRRMO staff can also import the BFP fire log or the flood and landslide
  * log (HistoryImport).
  */
@@ -52,7 +53,8 @@ export default function HistoricalData() {
   const auth = useAuth();
   const canExport = Boolean(auth?.canPublish || auth?.canCloseFires);
   const canImport = Boolean(auth?.canPublish);
-  const fireOnly = (auth?.user?.role?.name || auth?.user?.role) === 'BFP_Personnel';
+  // BFP personnel see the fires and floods they handle (utils/roles.js)
+  const bfpOnly = isBfp(auth?.user);
   const [records, setRecords] = useState([]);
   const [barangays, setBarangays] = useState([]);
   const [hazardTypes, setHazardTypes] = useState([]);
@@ -104,9 +106,9 @@ export default function HistoricalData() {
     // Read hazard types from the API instead of hardcoding 1/2/3 — the
     // seeded IDs won't survive a reseed, and new types are expected.
     hazardsApi.types()
-      .then((types) => setHazardTypes((types || []).filter((t) => !fireOnly || t.name.toLowerCase() === 'fire')))
+      .then((types) => setHazardTypes((types || []).filter((t) => !bfpOnly || isBfpHazard(t.name))))
       .catch(() => setHazardTypes([]));
-  }, [fireOnly]);
+  }, [bfpOnly]);
 
   // The barangay's purok counts (a new barangay starts on all its puroks:
   // the Barangay select resets purokId as it changes)
@@ -114,11 +116,11 @@ export default function HistoricalData() {
     setPurokCounts(null);
     if (!barangayId) return undefined;
     let cancelled = false;
-    historyApi.area({ barangay: barangayId, period: 'all', ...(fireOnly ? { types: 'Fire' } : {}) })
+    historyApi.area({ barangay: barangayId, period: 'all', ...(bfpOnly ? { types: BFP_HAZARDS.join(',') } : {}) })
       .then((data) => { if (!cancelled) setPurokCounts(data); })
       .catch(() => { /* no counts: the Purok filter stays hidden */ });
     return () => { cancelled = true; };
-  }, [barangayId, fireOnly]);
+  }, [barangayId, bfpOnly]);
 
   // The Barangay, Purok and date filters, which the export shares
   const filters = useMemo(() => {
@@ -132,9 +134,10 @@ export default function HistoricalData() {
 
   useEffect(() => {
     let cancelled = false;
-    const params = fireOnly
-      ? { ...filters, hazard_type_name: 'Fire' }
-      : hazardId ? { ...filters, hazard_type: hazardId } : filters;
+    // BFP's "Fire and flood" tab asks for both; a type tab for that type
+    const params = hazardId
+      ? { ...filters, hazard_type: hazardId }
+      : bfpOnly ? { ...filters, types: BFP_HAZARDS.join(',') } : filters;
 
     setLoading(true);
     setError('');
@@ -145,22 +148,24 @@ export default function HistoricalData() {
       .finally(() => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [hazardId, filters, fireOnly, reloaded]);
+  }, [hazardId, filters, bfpOnly, reloaded]);
 
   const pageCount = Math.max(1, Math.ceil(records.length / PAGE_SIZE));
   const pageRecords = records.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  // BFP has the one type, so no tabs
-  const hazardTabs = fireOnly ? [] : [{ id: '', name: 'All types' }, ...hazardTypes.map((t) => ({ id: t.id, name: t.name }))];
+  const hazardTabs = [
+    { id: '', name: bfpOnly ? 'Fire and flood' : 'All types' },
+    ...hazardTypes.map((t) => ({ id: t.id, name: t.name })),
+  ];
 
   return (
     <div className="db db-history">
       <PublicNavbar />
       <div className="db-wrap">
         <div className="db-header">
-          <h1>{fireOnly ? 'Fire records' : 'Historical records'}</h1>
-          {fireOnly ? (
-            <p>Archived fires in Talisay City, with the BFP figures each was closed with.</p>
+          <h1>{bfpOnly ? 'Fire and flood records' : 'Historical records'}</h1>
+          {bfpOnly ? (
+            <p>Archived fires and floods in Talisay City, each fire with the BFP figures it was closed with.</p>
           ) : (
             <p>
               Every recorded fire, flood and landslide in Talisay City. Filter by hazard, barangay and date, or

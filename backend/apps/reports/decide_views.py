@@ -1,6 +1,7 @@
 """
-GET/POST /api/reports/incidents/<id>/decide/: the DRRMO's decision on a
-report, the dashboard's "Validate and push". Approving it makes it a live
+GET/POST /api/reports/incidents/<id>/decide/: the decision on a report,
+the dashboard's "Validate and push": the BFP's for a fire or flood, the
+DRRMO's for any other type. Approving it makes it a live
 hazard on the map, a pin at each of its puroks; attaching joins it to a
 live one of its type nearby; rejecting it says why. GET is the check shown
 first: the level, who it would alert, and what is live nearby. The rules
@@ -27,7 +28,7 @@ from apps.reports.models import IncidentReport
 from apps.reports.serializers import IncidentReportSerializer
 from apps.accounts.models import User
 from utils.audit import log_event
-from utils.permissions import IsDRRMOOfficer
+from utils.permissions import IsBFPPersonnel, handles, refused_text
 
 LIVE = ('Active', 'Awaiting_Approval')
 
@@ -87,16 +88,25 @@ def _link(report, zone, user, note):
 
 
 class IncidentReportDecideView(APIView):
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    # The BFP decides fires and floods, DRRMO and admins every other type
+    # (utils/permissions.py handles)
+    permission_classes = [IsAuthenticated, IsBFPPersonnel]
 
-    def _report(self, pk):
-        return (IncidentReport.objects.select_related('hazard_type', 'barangay', 'reviewed_by')
-                .prefetch_related('puroks').filter(pk=pk).first())
+    def _report(self, request, pk):
+        """(report, None), or (None, the 404 or 403 to send)."""
+        report = (IncidentReport.objects.select_related('hazard_type', 'barangay', 'reviewed_by')
+                  .prefetch_related('puroks').filter(pk=pk).first())
+        if report is None:
+            return None, Response({'error': 'Report not found'}, status=status.HTTP_404_NOT_FOUND)
+        if not handles(request.user, report.hazard_type):
+            return None, Response({'error': refused_text(report.hazard_type)},
+                                  status=status.HTTP_403_FORBIDDEN)
+        return report, None
 
     def get(self, request, pk):
-        report = self._report(pk)
-        if report is None:
-            return Response({'error': 'Report not found'}, status=status.HTTP_404_NOT_FOUND)
+        report, refused = self._report(request, pk)
+        if refused:
+            return refused
         rows, history_level = _history(report)
         level, basis, reason = _level(report, history_level)
         pins = report_pins(report)
@@ -116,9 +126,9 @@ class IncidentReportDecideView(APIView):
         })
 
     def post(self, request, pk):
-        report = self._report(pk)
-        if report is None:
-            return Response({'error': 'Report not found'}, status=status.HTTP_404_NOT_FOUND)
+        report, refused = self._report(request, pk)
+        if refused:
+            return refused
         action = request.data.get('action')
         note = (request.data.get('note') or '').strip()
 

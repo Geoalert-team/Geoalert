@@ -71,6 +71,10 @@ test('System Admin gets the same staff pages as an officer', () => {
   expect(accountItems(render(staff('System_Admin')))).toEqual(['Dashboard', 'History', 'Reports & Analytics', 'Trend Analysis', 'Security']);
 });
 
+test('BFP Personnel get the officer pages too: History, Reports & Analytics, Trend Analysis', () => {
+  expect(accountItems(render(staff('BFP_Personnel')))).toEqual(['Dashboard', 'History', 'Reports & Analytics', 'Trend Analysis', 'Security']);
+});
+
 test('Barangay Personnel get Dashboard and Security only', () => {
   const el = render(staff('Barangay_Personnel'));
   expect(texts(el, '.pn-public-links a')).toEqual(PUBLIC);

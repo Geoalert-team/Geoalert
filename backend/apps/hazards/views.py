@@ -26,7 +26,7 @@ from apps.hazards.serializers import (
 )
 from rest_framework_gis.fields import GeometryField
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from utils.permissions import BFP_ROLE, IsDRRMOOfficer
+from utils.permissions import BFP_ROLE, IsBFPPersonnel, IsDRRMOOfficer, handles, is_bfp, refused_text
 from utils.audit import log_event
 from utils import map_version
 
@@ -47,6 +47,11 @@ logger = logging.getLogger(__name__)
 
 
 HAND_LEVELS = "Levels come from the hazard models and can't be changed by hand."
+
+
+def by_whom(user):
+    """Who did it, in a notice residents read: the BFP or DRRMO."""
+    return 'the BFP' if is_bfp(user) else 'DRRMO'
 
 
 def parse_bbox(value):
@@ -187,17 +192,23 @@ class HazardZoneDetailView(APIView):
                                     leaving the live zone's own
                                     description untouched
     A 400 for bad figures is {field: message}.
+
+    Changing a zone: BFP personnel a fire or a flood, DRRMO officers and
+    admins any other type (utils/permissions.py handles). Reading one: also
+    DRRMO officers and admins, who assist on fires and floods.
     """
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    permission_classes = [IsAuthenticated, IsBFPPersonnel]
 
     def get(self, request, pk):
         try:
-            zone = HazardZone.objects.get(pk=pk)
+            zone = HazardZone.objects.select_related('hazard_type').get(pk=pk)
         except HazardZone.DoesNotExist:
             return Response(
                 {'error': 'Hazard zone not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
+        if not (handles(request.user, zone.hazard_type) or IsDRRMOOfficer().has_permission(request, self)):
+            return Response({'error': refused_text(zone.hazard_type)}, status=status.HTTP_403_FORBIDDEN)
         return Response(HazardZoneGeoSerializer(zone).data)
 
     def patch(self, request, pk):
@@ -212,6 +223,9 @@ class HazardZoneDetailView(APIView):
                 {'error': 'Hazard zone not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        if not handles(request.user, zone.hazard_type):
+            return Response({'error': refused_text(zone.hazard_type)}, status=status.HTTP_403_FORBIDDEN)
 
         # No person sets or changes a level: it comes from the hazard models
         if 'severity' in request.data:
@@ -343,7 +357,7 @@ class HazardZoneDetailView(APIView):
                     .filter(is_active=True, assigned_barangay__in=added)
                     .exclude(id=request.user.id),
                     f'{type_name(zone)} alert ({zone.severity}) now covers {where_text(added)}: '
-                    f'DRRMO enlarged the hazard zone. Tap to see it and what to do.',
+                    f'{by_whom(request.user)} enlarged the hazard zone. Tap to see it and what to do.',
                     zone,
                 )
             log_event(
@@ -395,8 +409,11 @@ class HazardZoneRetractView(APIView):
 
         {"reason": "why it was withdrawn"}
 
-    Withdraws a hazard zone that was published in error. DRRMO Officer only,
-    and only while the zone is still Active.
+    Withdraws a hazard zone that was published in error, while it is still
+    Active: BFP personnel a fire or a flood, DRRMO officers and admins any
+    other type. An Extreme alert still held for approval is withdrawn by
+    whoever published it, or refused here by the second officer, a DRRMO
+    officer or admin, whatever its type: that check is the DRRMO's support.
 
     Three things a mis-publish is NOT:
 
@@ -420,7 +437,7 @@ class HazardZoneRetractView(APIView):
     time limit — a wrong alert should be withdrawable the moment it is
     noticed — but every withdrawal is permanent and on the record.
     """
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    permission_classes = [IsAuthenticated, IsBFPPersonnel]
 
     # Enough to rule out "." or "x" without pretending a longer string is a
     # better reason. The audit entry is the real control.
@@ -437,6 +454,16 @@ class HazardZoneRetractView(APIView):
             return Response(
                 {'error': 'Hazard zone not found'},
                 status=status.HTTP_404_NOT_FOUND
+            )
+
+        refusing = zone.status == 'Awaiting_Approval' and IsDRRMOOfficer().has_permission(request, self)
+        if not (handles(request.user, zone.hazard_type) or refusing):
+            return Response({'error': refused_text(zone.hazard_type)}, status=status.HTTP_403_FORBIDDEN)
+        if (is_bfp(request.user) and zone.status == 'Awaiting_Approval'
+                and zone.published_by_id != request.user.id):
+            return Response(
+                {'error': 'An Extreme alert waiting for approval is approved or refused by a DRRMO officer.'},
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         if zone.status == 'Retracted':
@@ -491,7 +518,7 @@ class HazardZoneRetractView(APIView):
                     hazard_zone=zone,
                     recipient=u,
                     content=f'WITHDRAWN: the {type_name} alert for {where} was '
-                            f'published in error and has been withdrawn by DRRMO. '
+                            f'published in error and has been withdrawn by {by_whom(request.user)}. '
                             f'Reason: {reason}',
                 )
                 for u in recipients

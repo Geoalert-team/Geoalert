@@ -32,10 +32,14 @@ class FireCloseViewTests(FireSetupMixin, TestCase):
             report.save(update_fields=['started_at'])
         return zone
 
+    def setUp(self):
+        super().setUp()
+        self.bfp = self.firefighter()  # the BFP closes fires and resolves floods
+
     def call(self, view, method, zone=None, body=None):
         factory = APIRequestFactory()
         request = getattr(factory, method)('/', body or {}, format='json') if method != 'get' else factory.get('/')
-        force_authenticate(request, user=self.officer)
+        force_authenticate(request, user=self.bfp)
         return view.as_view()(request, **({'pk': zone.pk} if zone else {}))
 
     def post(self, zone, action, body):
@@ -60,7 +64,7 @@ class FireCloseViewTests(FireSetupMixin, TestCase):
         response = self.post(zone, 'close', {**OK, 'fatal_civ_female': 2, 'structures_affected': 3})
         self.assertEqual(response.status_code, 201)
         zone.refresh_from_db()
-        self.assertEqual((zone.status, zone.fire_out_by_id), ('Resolved', self.officer.id))
+        self.assertEqual((zone.status, zone.fire_out_by_id), ('Resolved', self.bfp.id))
         self.assertIsNotNone(zone.fire_out_at)
         record = HistoricalRecord.objects.get(hazard_zone=zone)
         self.assertEqual((record.fatal_civ_female, record.structures_affected, record.total_casualties), (2, 3, 2))

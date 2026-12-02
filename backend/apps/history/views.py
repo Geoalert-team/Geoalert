@@ -13,7 +13,7 @@ from apps.history.job_auth import ModelJobTokenPermission
 from apps.history.models import HistoricalRecord
 from apps.history.serializers import STAFF_ONLY_FIELDS, HistoricalRecordDetailSerializer, HistoricalRecordSerializer
 from utils.audit import log_event
-from utils.permissions import IsBFPPersonnel, IsDRRMOOfficer, is_bfp
+from utils.permissions import BFP_HAZARDS, IsBFPPersonnel, IsDRRMOOfficer, handles, is_bfp, type_key
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ class HistoricalRecordListView(APIView):
                        (apps/history/area.py), each record once
       ?purok=12  or  ?purok=none   with ?barangay: one purok's records, or
                        the barangay's records that name no purok
-      ?hazard_type=1   or   ?hazard_type_name=Flood
+      ?hazard_type=1   or   ?hazard_type_name=Flood   or   ?types=Fire,Flood
       ?severity=Red
       ?date_from=2026-01-01&date_to=2026-12-31
 
@@ -96,6 +96,10 @@ class HistoricalRecordListView(APIView):
         hazard_type_name = request.query_params.get('hazard_type_name')
         if hazard_type_name:
             records = records.filter(hazard_type__name__iexact=hazard_type_name)
+
+        types = _type_names(request)
+        if types:
+            records = records.filter(_any_type(types))
 
         # Ties on the date are broken by id so pages never repeat or skip a record
         records = records.order_by('-occurred_at', 'id')
@@ -141,7 +145,7 @@ class HistoricalRecordDetailView(APIView):
     GET /api/history/<id>/
     Returns a single historical record. Public access, opened from the
     map's past hazards; DRRMO staff also get STAFF_ONLY_FIELDS, and BFP
-    personnel get them on a fire.
+    personnel get them on a fire or a flood.
     """
     permission_classes = [AllowAny]
 
@@ -160,8 +164,8 @@ class HistoricalRecordDetailView(APIView):
             )
         # In full: the BFP figures, the puroks and the exact location too
         data = HistoricalRecordDetailSerializer(record).data
-        fire = record.hazard_type is not None and record.hazard_type.name.lower() == 'fire'
-        staff = IsDRRMOOfficer().has_permission(request, self) or (fire and is_bfp(request.user))
+        staff = IsDRRMOOfficer().has_permission(request, self) or (
+            is_bfp(request.user) and handles(request.user, record.hazard_type))
         if not staff:
             for name in STAFF_ONLY_FIELDS:
                 data.pop(name, None)
@@ -171,6 +175,14 @@ class HistoricalRecordDetailView(APIView):
 def _type_names(request):
     """?types=Flood,Fire as a list of names; empty means every type."""
     return [t.strip() for t in (request.query_params.get('types') or '').split(',') if t.strip()]
+
+
+def _any_type(names):
+    """A filter matching records of any of these hazard type names, ignoring case."""
+    match = Q()
+    for name in names:
+        match |= Q(hazard_type__name__iexact=name)
+    return match
 
 
 class PurokLevelsView(APIView):
@@ -603,7 +615,7 @@ class ModelJobAttemptView(APIView):
 
 class EventOptionsView(APIView):
     """The flood and landslide close form's list: sub categories by hazard type name."""
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    permission_classes = [IsAuthenticated, IsBFPPersonnel]
 
     def get(self, request):
         return Response({'subcategories': SUBCATEGORIES})
@@ -613,11 +625,11 @@ class HistoryExportView(APIView):
     """
     GET /api/history/export/?file=xlsx|csv&types=Fire,Flood
     The records in the BFP fire log's columns A-W (apps/history/export.py),
-    newest first. DRRMO staff only, and BFP personnel for fires: the log has
-    the exact address and the damage. Takes the list's barangay, purok and
-    date filters; ?types are hazard type names, every type when left out
-    (only Fire for BFP, whatever is asked). Logged, as the report prints are.
-    file that leaves the system. Logged, as the report prints are.
+    newest first. DRRMO staff only, and BFP personnel for fires and floods:
+    the log has the exact address and the damage. Takes the list's barangay,
+    purok and date filters; ?types are hazard type names, every type when
+    left out (for BFP, only fires and floods whatever is asked). A file that
+    leaves the system, so it is logged, as the report prints are.
     """
     permission_classes = [IsAuthenticated, IsBFPPersonnel]
     FILES = {
@@ -635,12 +647,15 @@ class HistoryExportView(APIView):
         records, error = _filtered(request)
         if error:
             return error
-        types = ['Fire'] if is_bfp(request.user) else _type_names(request)
+        types = _type_names(request)
+        if is_bfp(request.user):
+            # Fire and Flood as the BFP's own, narrowed to what was asked
+            asked = {type_key(t) for t in types}
+            types = [t.capitalize() for t in BFP_HAZARDS if not asked or t in asked]
+            if not types:  # only other types asked for: none of them is BFP's
+                records = records.none()
         if types:
-            match = Q()
-            for name in types:
-                match |= Q(hazard_type__name__iexact=name)
-            records = records.filter(match)
+            records = records.filter(_any_type(types))
         records = records.prefetch_related('puroks').order_by('-occurred_at', 'id')
 
         rows = [log_row(r) for r in records]

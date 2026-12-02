@@ -95,9 +95,13 @@ class ReportBarangayTests(FireSetupMixin, TestCase):
 
 
 class NoReopeningTests(FireSetupMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.bfp = self.firefighter()  # fires and floods are the BFP's to change
+
     def patch(self, zone, body):
         request = APIRequestFactory().patch('/', body, format='json')
-        force_authenticate(request, user=self.officer)
+        force_authenticate(request, user=self.bfp)
         return HazardZoneDetailView.as_view()(request, pk=zone.pk)
 
     def test_a_resolved_hazard_cannot_go_back_on_the_map(self):

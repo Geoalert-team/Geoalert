@@ -49,7 +49,7 @@ function AppRoutes() {
 
       {/* Logged-in staff */}
       <Route path="/app/dashboard" element={<Gate><Dashboard /></Gate>} />
-      {/* BFP personnel see the fire records only (HistoricalData.jsx) */}
+      {/* BFP personnel see the fire and flood records only (HistoricalData.jsx) */}
       <Route
         path="/app/history"
         element={
@@ -59,12 +59,12 @@ function AppRoutes() {
         }
       />
       {/* F7 Reports & Analytics: holdings, operations and the report figures,
-          in three sections. DRRMO and Admin only, matching the
-          spec's permission check. */}
+          in three sections. DRRMO, Admin and BFP, matching the server's
+          check (IsAnalyticsViewer). */}
       <Route
         path="/app/reports"
         element={
-          <Gate roles={["System_Admin", "DRRMO_Officer"]}>
+          <Gate roles={["System_Admin", "DRRMO_Officer", "BFP_Personnel"]}>
             <ReportsAnalytics />
           </Gate>
         }
@@ -75,7 +75,7 @@ function AppRoutes() {
       <Route
         path="/app/trends"
         element={
-          <Gate roles={["System_Admin", "DRRMO_Officer"]}>
+          <Gate roles={["System_Admin", "DRRMO_Officer", "BFP_Personnel"]}>
             <TrendAnalysis />
           </Gate>
         }

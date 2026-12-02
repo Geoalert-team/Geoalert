@@ -20,7 +20,7 @@ from apps.reports.filters import (
     MANILA, FilterError, ReportFilters, criteria_text, filter_records, parse_report_filters,
 )
 from utils.audit import log_event
-from utils.permissions import IsDRRMOOfficer
+from utils.permissions import IsAnalyticsViewer
 
 GRANULARITIES = ('day', 'week', 'month', 'quarter', 'year')
 STEP_MONTHS = {'month': 1, 'quarter': 3, 'year': 12}
@@ -142,7 +142,7 @@ class TrendsView(APIView):
     date_to: today. granularity month, quarter or year; chosen from the range
     when left out. Bad values are a 400 with a sentence to show.
     """
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    permission_classes = [IsAuthenticated, IsAnalyticsViewer]
 
     def get(self, request):
         try:

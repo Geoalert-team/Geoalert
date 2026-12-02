@@ -1,102 +1,53 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import PublicNavbar from '../../components/Navbar/PublicNavbar';
+import { useAuth } from '../../context/AuthContext';
 import { hazardsApi } from '../../api/hazardsApi';
 import { historyApi } from '../../api/historyApi';
 import { reportsApi } from '../../api/reportApi';
 import ActiveZonesCard from '../../components/Resolve/ActiveZonesCard';
 import RecordDetail from '../../components/History/RecordDetail';
-import { Icon, formatDateTime, timeAgo } from './admin/adminShared';
-import { HazardIcon, ReportPhotos, StatusTag } from './reportShared';
-import { placeLabel } from './fireReport';
-import { awaitingDrrmo, reportSpots } from '../../components/Map/reportedFires';
+import { BFP_HAZARDS, isBfpHazard } from '../../utils/roles';
+import { Icon, Toast, formatDateTime, timeAgo } from './admin/adminShared';
+import ReportQueue from './ReportQueue';
+import IncidentReportForm, { BFP_OFFICES, BFP_POSITIONS } from './IncidentReportForm';
 import '../css/Dashboard.css';
 import '../css/AdminDashboard.css';
 import '../css/DRRMODashboard.css';
+import '../css/BarangayDashboard.css';
 
 const RECENT = 5;
-const REPORTS_PAGE = 5;
-const REPORT_TABS = [
-  { key: 'Pending', label: 'Waiting for DRRMO' },
-  { key: 'All', label: 'All fire reports' },
-];
+const TYPES = BFP_HAZARDS.join(',');
 
-function isFire(feature) {
+function hazardOf(feature) {
   const p = feature.properties || {};
-  const type = p.hazard_type_name || p.hazard_type_details?.name || p.hazard_type_detail?.name || '';
-  return type.toLowerCase() === 'fire';
+  return p.hazard_type_name || p.hazard_type_details?.name || p.hazard_type_detail?.name || '';
 }
 
 /**
- * One barangay fire report, read-only: DRRMO validates, rejects and pushes.
- * Photos open full size, as in DRRMO's queue.
- */
-function FireReportRow({ report }) {
-  const barangay = report.barangay_details?.name;
-  const waiting = awaitingDrrmo(report);
-  const [spot] = reportSpots(report);
-  return (
-    <li className="drm-report">
-      <div className="drm-report-static">
-        <HazardIcon type="Fire" />
-        <div className="drm-report-body">
-          <div className="drm-report-head">
-            <span className="drm-report-title">
-              Fire<span className="drm-report-place">{barangay ? ` · ${barangay}` : ' · Barangay not set'}</span>
-            </span>
-            <StatusTag status={report.status} />
-          </div>
-          <p className="drm-report-desc">{report.description || 'No description given.'}</p>
-          <ReportPhotos report={report} alt="Sent with the fire report" />
-          <p className="drm-report-meta">
-            <span>{report.reporter_name || report.submitted_by_name || 'Unknown reporter'}</span>
-            {report.position && <span>{report.position}</span>}
-            {report.started_at && <span>Started {formatDateTime(report.started_at)}</span>}
-            {placeLabel(report) && <span>{placeLabel(report)}</span>}
-            <span title={formatDateTime(report.created_at)}>Sent {timeAgo(report.created_at).toLowerCase()}</span>
-          </p>
-          {report.status === 'Rejected' && report.review_note && (
-            <p className="drm-report-meta"><span>DRRMO: {report.review_note}</span></p>
-          )}
-          {waiting && (
-            <p className="drm-report-meta drm-report-waiting">
-              <span>Not on the public map yet: residents have not been alerted.</span>
-            </p>
-          )}
-        </div>
-      </div>
-      {report.hazard_zone && (
-        <div className="drm-report-actions">
-          <Link className="adm-btn adm-btn-ghost adm-btn-sm" to={`/map?zone=${report.hazard_zone}`}>View map</Link>
-        </div>
-      )}
-      {/* Waiting for DRRMO: staff see it on the map (residents don't) */}
-      {waiting && spot && (
-        <div className="drm-report-actions">
-          <Link className="adm-btn adm-btn-ghost adm-btn-sm" to={`/map?report=${report.id}`}>Show on map</Link>
-        </div>
-      )}
-    </li>
-  );
-}
-
-/**
- * BFP personnel's dashboard: barangays' fire reports as soon as they are
- * sent (read-only; DRRMO decides them), the fires live on the map, closed
- * here (or from the map's panel) with the BFP figures, and the fires already
- * filed. A BFP account does nothing else; publishing, withdrawing and the
- * other hazards stay with DRRMO, and the server holds BFP to fires on every
- * call. Built from the DRRMO dashboard's pieces and look.
+ * BFP personnel's dashboard. The BFP files reports of any hazard for any
+ * barangay, and handles fire and flood reports: it validates and pushes them
+ * to the map or rejects them (the same queue as DRRMO's), and closes or
+ * withdraws the fires and floods on the map. A landslide it files goes to
+ * the DRRMO, and shows here without the decision buttons. The DRRMO supports it: it can do the same,
+ * gives the second approval on an Extreme alert, and keeps landslides. The
+ * server holds BFP to fires and floods on every call
+ * (backend/utils/permissions.py handles).
  */
 export default function BFPDashboard() {
-  const [fires, setFires] = useState(null); // active fire features
-  const [reports, setReports] = useState(null); // fire reports, newest first
-  const [reportTab, setReportTab] = useState('Pending');
-  const [reportPage, setReportPage] = useState(1);
-  const [recent, setRecent] = useState(null); // { count, results } of fire records
+  const { user } = useAuth();
+  const [zones, setZones] = useState(null); // active fire and flood features
+  const [reports, setReports] = useState([]); // fire and flood reports
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [recent, setRecent] = useState(null); // { count, results } of fire and flood records
   const [thisYear, setThisYear] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState(null);
+  const [filing, setFiling] = useState(false);
+  const [toast, setToast] = useState(null);
+  const clearToast = useCallback(() => setToast(null), []);
+  const formRef = useRef(null);
   // The record open in full, and the row to return focus to on close
   const [openId, setOpenId] = useState(null);
   const opener = useRef(null);
@@ -110,20 +61,20 @@ export default function BFPDashboard() {
     const year = new Date().getFullYear();
     return Promise.all([
       hazardsApi.list()
-        .then((geo) => setFires((geo.features || []).filter(isFire)))
-        .catch(() => setFires([])),
-      // The server sends BFP the fire reports only
+        .then((geo) => setZones((geo.features || []).filter((f) => isBfpHazard(hazardOf(f)))))
+        .catch(() => setZones([])),
+      // The server sends BFP the fire and flood reports, and its own of any type
       reportsApi.list()
-        .then((data) => setReports((Array.isArray(data) ? data : data.results || [])
-          .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))))
-        .catch(() => setReports([])),
-      historyApi.page({ hazard_type_name: 'Fire', limit: RECENT })
+        .then((data) => { setReports(Array.isArray(data) ? data : data.results || []); setFailed(false); })
+        .catch(() => { setReports([]); setFailed(true); }),
+      historyApi.page({ types: TYPES, limit: RECENT })
         .then(setRecent)
         .catch(() => setRecent({ count: 0, results: [] })),
-      historyApi.page({ hazard_type_name: 'Fire', date_from: `${year}-01-01`, limit: 1 })
+      historyApi.page({ types: TYPES, date_from: `${year}-01-01`, limit: 1 })
         .then((data) => setThisYear(data.count))
         .catch(() => setThisYear(null)),
     ]).finally(() => {
+      setLoading(false);
       setRefreshing(false);
       setUpdatedAt(new Date());
     });
@@ -131,15 +82,32 @@ export default function BFPDashboard() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Opening the form scrolls to it; the header button stays put
+  useEffect(() => {
+    if (filing) formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [filing]);
+
+  function sent(typeName) {
+    setFiling(false);
+    setToast({
+      id: Date.now(),
+      tone: 'good',
+      message: isBfpHazard(typeName)
+        ? `${typeName} report is in the list below. Validate and push it to put it on the map.`
+        : `${typeName || 'The'} report was sent to the DRRMO, which decides it. You can follow it in the list below.`,
+    });
+    load();
+  }
+
+  // The BFP decides fires and floods; its own landslide report is the DRRMO's
+  const decides = (r) => isBfpHazard(r.hazard_type_details?.name);
+  const waiting = reports.filter((r) => r.status === 'Pending' && decides(r));
+  const fires = (zones || []).filter((f) => hazardOf(f).toLowerCase() === 'fire').length;
+  const floods = (zones || []).length - fires;
   const latest = recent?.results?.[0];
-  const waiting = reports ? reports.filter((r) => r.status === 'Pending') : [];
-  const shownReports = reportTab === 'Pending' ? waiting : reports || [];
-  const reportPages = Math.max(1, Math.ceil(shownReports.length / REPORTS_PAGE));
-  const currentReportPage = Math.min(reportPage, reportPages);
-  const pageReports = shownReports.slice((currentReportPage - 1) * REPORTS_PAGE, currentReportPage * REPORTS_PAGE);
 
   return (
-    <div className="db adm drm">
+    <div className="db adm drm brg">
       <PublicNavbar />
       <div className="adm-wrap">
         <header className="adm-header">
@@ -147,14 +115,23 @@ export default function BFPDashboard() {
             <p className="adm-eyebrow">Bureau of Fire Protection</p>
             <h1>BFP dashboard</h1>
             <p className="adm-lede">
-              Fire reports from barangays as they come in, and the fires on the hazard map right now. When one
-              is out, close it with the BFP figures and it is filed in the fire history.
+              File reports of any hazard, and handle the fire and flood reports: validate and push them to the
+              map or reject them, and close them when they are over. The DRRMO assists you and gives the second
+              approval on an Extreme alert; landslide reports are the DRRMO's to decide.
             </p>
           </div>
           <div className="adm-header-side">
             <button type="button" className="adm-btn adm-btn-ghost adm-btn-sm" onClick={load} disabled={refreshing} title="Refresh data">
               <Icon name="refresh" size={15} className={refreshing ? 'adm-spin' : ''} />
               {updatedAt ? `Updated ${updatedAt.toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}` : 'Refresh'}
+            </button>
+            <button
+              type="button"
+              className="adm-btn adm-btn-outline adm-btn-sm"
+              aria-expanded={filing}
+              onClick={() => setFiling((f) => !f)}
+            >
+              <Icon name={filing ? 'x' : 'plus'} size={15} /> {filing ? 'Close the form' : 'File a report'}
             </button>
             <Link to="/map" className="adm-btn adm-btn-primary adm-btn-sm drm-map-link">
               Open hazard map <Icon name="arrowRight" size={15} />
@@ -166,17 +143,17 @@ export default function BFPDashboard() {
           <div className="adm-metric">
             <span className="adm-metric-icon adm-metric-amber"><Icon name="flame" size={20} /></span>
             <div className="adm-metric-text">
-              <span className="adm-metric-label">Active fires</span>
-              <span className="adm-metric-value">{fires ? fires.length : '—'}</span>
-              <span className="adm-metric-note">Shown on the public map</span>
+              <span className="adm-metric-label">Active fires and floods</span>
+              <span className="adm-metric-value">{zones ? zones.length : '—'}</span>
+              <span className="adm-metric-note">{zones ? `${fires} fire${fires === 1 ? '' : 's'}, ${floods} flood${floods === 1 ? '' : 's'}` : 'Shown on the public map'}</span>
             </div>
           </div>
           <div className="adm-metric">
             <span className="adm-metric-icon adm-metric-navy"><Icon name="alert" size={20} /></span>
             <div className="adm-metric-text">
-              <span className="adm-metric-label">Waiting for DRRMO</span>
-              <span className="adm-metric-value">{reports ? waiting.length : '—'}</span>
-              <span className="adm-metric-note">Fire reports not on the map yet</span>
+              <span className="adm-metric-label">Awaiting your review</span>
+              <span className="adm-metric-value">{loading ? '—' : waiting.length}</span>
+              <span className="adm-metric-note">Reports not on the map yet</span>
             </div>
           </div>
           <div className="adm-metric">
@@ -184,86 +161,53 @@ export default function BFPDashboard() {
             <div className="adm-metric-text">
               <span className="adm-metric-label">Filed this year</span>
               <span className="adm-metric-value">{thisYear ?? '—'}</span>
-              <span className="adm-metric-note">Fires in the history since January</span>
+              <span className="adm-metric-note">Fires and floods in the history since January</span>
             </div>
           </div>
           <div className="adm-metric">
             <span className="adm-metric-icon adm-metric-blue"><Icon name="clock" size={20} /></span>
             <div className="adm-metric-text">
-              <span className="adm-metric-label">Last fire</span>
+              <span className="adm-metric-label">Last one</span>
               <span className="adm-metric-value">{latest ? timeAgo(latest.occurred_at) : '—'}</span>
               <span className="adm-metric-note">{latest ? formatDateTime(latest.occurred_at) : 'None on record'}</span>
             </div>
           </div>
         </div>
 
-        {/* The fires BFP can act on first, then what barangays are reporting */}
-        <ActiveZonesCard fireOnly onResolved={load} />
-
-        <section className="adm-card adm-card-flush">
-          <div className="drm-section-head">
-            <div>
-              <h2>Fire reports</h2>
-              <p>
-                What barangays report, as soon as they send it. DRRMO validates each one and puts it on the map,
-                which sends the fire alert.
-              </p>
-            </div>
+        {filing && (
+          <div ref={formRef}>
+            <IncidentReportForm
+              user={user}
+              positions={BFP_POSITIONS}
+              offices={BFP_OFFICES}
+              lede="A hazard your station has seen, in any barangay. A fire or flood goes into the list below for your decision; a landslide goes to the DRRMO."
+              photoHint="A wide shot of how far it reaches and a close one of how bad it is help whoever validates it."
+              onSent={sent}
+            />
           </div>
+        )}
 
-          <nav className="adm-tabs drm-status-tabs" role="tablist" aria-label="Fire reports">
-            {REPORT_TABS.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                role="tab"
-                aria-selected={reportTab === t.key}
-                className={`adm-tab ${reportTab === t.key ? 'is-active' : ''}`}
-                onClick={() => { setReportTab(t.key); setReportPage(1); }}
-              >
-                {t.label}
-                <span className={`adm-tab-count ${t.key === 'Pending' && waiting.length ? 'drm-count-warn' : ''}`}>
-                  {t.key === 'Pending' ? waiting.length : (reports || []).length}
-                </span>
-              </button>
-            ))}
-          </nav>
+        {/* What needs a decision first: reports, then live hazards */}
+        <ReportQueue
+          reports={reports}
+          loading={loading}
+          failed={failed}
+          onChanged={load}
+          title="Fire and flood reports"
+          lede="From barangays and the BFP, as soon as they are sent. Validate and push one to put it on the map and alert the barangays, attach it to one already live, or reject it. A landslide report you filed is listed too; the DRRMO decides it."
+          canDecide={decides}
+          otherNote={() => 'Sent to the DRRMO, which decides it.'}
+        />
 
-          {reports === null ? (
-            <p className="drm-empty-line">Loading fire reports…</p>
-          ) : shownReports.length === 0 ? (
-            <p className="drm-empty-line">
-              {reportTab === 'Pending' ? 'No fire report is waiting for DRRMO.' : 'No fire reports yet.'}
-            </p>
-          ) : (
-            <>
-              <ul className="drm-list">
-                {pageReports.map((r) => <FireReportRow key={r.id} report={r} />)}
-              </ul>
-              {reportPages > 1 && (
-                <div className="adm-pager">
-                  <button type="button" className="adm-btn adm-btn-ghost adm-btn-sm" disabled={currentReportPage <= 1}
-                    onClick={() => setReportPage(currentReportPage - 1)}>
-                    <Icon name="chevronLeft" size={16} /> Previous
-                  </button>
-                  <span>Page {currentReportPage} of {reportPages}</span>
-                  <button type="button" className="adm-btn adm-btn-ghost adm-btn-sm" disabled={currentReportPage >= reportPages}
-                    onClick={() => setReportPage(currentReportPage + 1)}>
-                    Next <Icon name="chevronRight" size={16} />
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </section>
+        <ActiveZonesCard types={BFP_HAZARDS} onResolved={load} />
 
         <section className="adm-card adm-card-flush">
           <div className="drm-section-head">
             <div>
-              <h2>Recent fires</h2>
+              <h2>Recent fires and floods</h2>
               <p>
-                The latest fires in the history, with the figures they were closed with.{' '}
-                <Link to="/app/history">See every fire record</Link>
+                The latest in the history, with the figures they were closed with.{' '}
+                <Link to="/app/history">See every record</Link>
               </p>
             </div>
           </div>
@@ -271,7 +215,7 @@ export default function BFPDashboard() {
             {recent === null ? (
               <p className="db-hint">Loading…</p>
             ) : recent.results.length === 0 ? (
-              <p className="db-empty">No fires are on record yet.</p>
+              <p className="db-empty">No fires or floods are on record yet.</p>
             ) : (
               <div className="db-list">
                 {recent.results.map((r) => (
@@ -283,7 +227,8 @@ export default function BFPDashboard() {
                   >
                     <span className="db-item-head">
                       <span className="db-item-title">
-                        Fire - {r.barangay_detail?.name || r.barangay_detail?.properties?.name || 'Unspecified barangay'}
+                        {r.hazard_type_detail?.name || r.hazard_type_name || 'Hazard'} -{' '}
+                        {r.barangay_detail?.name || r.barangay_detail?.properties?.name || 'Unspecified barangay'}
                       </span>
                       <span className="db-record-open" aria-hidden="true">View details ›</span>
                     </span>
@@ -298,6 +243,7 @@ export default function BFPDashboard() {
       </div>
 
       {openId && <RecordDetail recordId={openId} onClose={closeRecord} />}
+      <Toast key={toast?.id} toast={toast} onDone={clearToast} />
     </div>
   );
 }

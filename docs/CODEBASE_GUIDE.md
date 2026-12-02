@@ -43,11 +43,12 @@ and so on.
 
 ## How one request travels through the system
 
-Example: a barangay officer reports a flood, and the DRRMO turns it into an alert.
+Example: a barangay officer reports a flood, and the BFP turns it into an alert. (The BFP
+decides fire and flood reports, with the DRRMO assisting; the DRRMO decides every other type.)
 
-1. **The screen.** The barangay dashboard
-   ([BarangayDashboard.jsx](../frontend/src/pages/Dashboard/BarangayDashboard.jsx))
-   checks the form with [fireReport.js](../frontend/src/pages/Dashboard/fireReport.js)
+1. **The screen.** The barangay dashboard's report form
+   ([IncidentReportForm.jsx](../frontend/src/pages/Dashboard/IncidentReportForm.jsx), also on
+   the BFP dashboard) checks the form with [fireReport.js](../frontend/src/pages/Dashboard/fireReport.js)
    and sends it through [reportApi.js](../frontend/src/api/reportApi.js).
 2. **The request.** [axiosClient.js](../frontend/src/api/axiosClient.js) sends
    `POST /api/reports/incidents/` with the sign-in cookie. On the live site, Vercel
@@ -59,8 +60,8 @@ Example: a barangay officer reports a flood, and the DRRMO turns it into an aler
    ([utils/permissions.py](../backend/utils/permissions.py)), then
    `IncidentReportListCreateView` in [reports/views.py](../backend/apps/reports/views.py)
    validates and saves the report.
-4. **The DRRMO's decision.** The DRRMO dashboard
-   ([DRRMODashboard.jsx](../frontend/src/pages/Dashboard/DRRMODashboard.jsx)) calls
+4. **The decision.** The report queue on the BFP or DRRMO dashboard
+   ([ReportQueue.jsx](../frontend/src/pages/Dashboard/ReportQueue.jsx)) calls
    `POST /api/reports/incidents/<id>/decide/`
    ([decide_views.py](../backend/apps/reports/decide_views.py)). Approving creates the
    hazard zone at its level: for a fire, the highest level the fire risk model gives its
@@ -70,7 +71,7 @@ Example: a barangay officer reports a flood, and the DRRMO turns it into an aler
 5. **The alert.** `issue_alert` in [hazards/alerts.py](../backend/apps/hazards/alerts.py)
    finds the affected barangays with a PostGIS query, picks the recipients
    (`alert_recipients`) and creates their notifications. An Extreme alert waits for a
-   second officer first (`needs_second_approval`).
+   second officer first (`needs_second_approval`), always a DRRMO officer or admin.
 6. **Back on the screens.** The notification bell
    ([useNotifications.js](../frontend/src/hooks/useNotifications.js)) checks for new
    alerts every 30 seconds, and the public map
@@ -90,7 +91,10 @@ There are four staff roles. Residents use the public pages without an account.
 
 - **The backend decides.** Each view names who may call it with a permission class
   from [utils/permissions.py](../backend/utils/permissions.py) (`IsSystemAdmin`,
-  `IsDRRMOOfficer`, `IsBarangayPersonnel`, `IsBFPPersonnel`).
+  `IsDRRMOOfficer`, `IsBarangayPersonnel`, `IsBFPPersonnel`). Views open to the BFP also
+  ask `handles(user, hazard_type)`: BFP personnel fires and floods (`BFP_HAZARDS`), DRRMO
+  and admins every other type (on fires and floods they only assist). The website keeps the same rule in
+  [utils/roles.js](../frontend/src/utils/roles.js).
 - **The website only follows.** [pages/Dashboard/index.jsx](../frontend/src/pages/Dashboard/index.jsx)
   picks the dashboard by role, and [Gate.jsx](../frontend/src/components/Gate.jsx) keeps
   signed-out visitors off staff pages. Hiding a button is never the protection; the
@@ -111,7 +115,7 @@ There are four staff roles. Residents use the public pages without an account.
 
 | | Where |
 |---|---|
-| Reports from barangays | [reports/](../backend/apps/reports/): `IncidentReport` table, filing ([views.py](../backend/apps/reports/views.py), [fire_report.py](../backend/apps/reports/fire_report.py)) and the DRRMO's decision ([decide.py](../backend/apps/reports/decide.py), [decide_views.py](../backend/apps/reports/decide_views.py)) |
+| Reports from barangays and the BFP | [reports/](../backend/apps/reports/): `IncidentReport` table, filing ([views.py](../backend/apps/reports/views.py), [fire_report.py](../backend/apps/reports/fire_report.py)) and the BFP's or DRRMO's decision ([decide.py](../backend/apps/reports/decide.py), [decide_views.py](../backend/apps/reports/decide_views.py)) |
 | Alerts | [hazards/alerts.py](../backend/apps/hazards/alerts.py): recipients, sending, the second-officer approval, reminders; the timed jobs in [release_pending_alerts.py](../backend/apps/hazards/management/commands/release_pending_alerts.py) |
 | Notifications | [notifications/](../backend/apps/notifications/), API `/api/notifications/` |
 | Screens | the bells ([NotificationBell.jsx](../frontend/src/components/Navbar/NotificationBell.jsx), [ResidentAlertBell.jsx](../frontend/src/components/Navbar/ResidentAlertBell.jsx)), waiting alerts ([AwaitingApprovalCard.jsx](../frontend/src/components/Resolve/AwaitingApprovalCard.jsx)), closing a hazard ([components/Resolve/](../frontend/src/components/Resolve/)) |

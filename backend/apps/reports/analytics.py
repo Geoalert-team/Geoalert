@@ -28,7 +28,7 @@ from apps.reports.filters import (
 )
 from apps.reports.models import IncidentReport
 from utils.audit import log_event
-from utils.permissions import IsDRRMOOfficer
+from utils.permissions import IsAnalyticsViewer
 
 WINDOWS = (3, 6, 12, 24)
 DEFAULT_WINDOW = 12
@@ -114,7 +114,7 @@ class AnalyticsView(APIView):
     "Active zones now" follows hazard_type and barangay, never the dates.
     A filter value that can't be used is a 400 with a sentence.
     """
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    permission_classes = [IsAuthenticated, IsAnalyticsViewer]
 
     def get(self, request):
         try:

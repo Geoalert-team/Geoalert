@@ -50,11 +50,21 @@ class FireSetupMixin:
         self.neighbour = user('neighbour', personnel, self.next)
 
     def report(self, *puroks, hazard=None, **kw):
-        r = IncidentReport.objects.create(submitted_by=self.reporter, barangay=self.home,
+        kw.setdefault('submitted_by', self.reporter)
+        r = IncidentReport.objects.create(barangay=self.home,
                                           hazard_type=hazard or self.fire, description='Smoke from a house',
                                           started_at=timezone.now() - timedelta(minutes=20), **kw)
         r.puroks.set(puroks)
         return r
+
+    def firefighter(self, name='firefighter'):
+        """
+        A BFP account, who decides and closes fires and floods (the DRRMO only
+        assists on those). Made only by the tests that act as one, since a BFP
+        account also receives every fire and flood alert.
+        """
+        role, _ = Role.objects.get_or_create(name='BFP_Personnel')
+        return User.objects.create_user(email=f'{name}@test.ph', password='x', full_name=name.title(), role=role)
 
     def history(self, purok, n):
         for i in range(n):

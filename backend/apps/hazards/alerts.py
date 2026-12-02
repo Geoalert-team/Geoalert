@@ -20,7 +20,7 @@ from apps.admin_dashboard.models import AuditLog
 from apps.barangays.models import Barangay
 from apps.hazards.models import HazardAlert, HazardZone
 from apps.notifications.models import Notification
-from utils.permissions import BFP_ROLE, is_bfp
+from utils.permissions import BFP_ROLE, is_bfp, is_bfp_hazard, type_key
 
 logger = logging.getLogger(__name__)
 
@@ -157,8 +157,8 @@ def alert_recipients(publisher, barangays, hazard_type=None):
     one set, excluding them would silently stop their alerts, which is a worse
     failure than one extra notification.
 
-    BFP personnel get every fire city-wide and nothing else, so hazard_type
-    (a HazardType or its name) decides whether they are in.
+    BFP personnel get every fire and flood city-wide and nothing else, so
+    hazard_type (a HazardType or its name) decides whether they are in.
     """
     users = User.objects.filter(is_active=True)
     if publisher is not None:
@@ -168,8 +168,7 @@ def alert_recipients(publisher, barangays, hazard_type=None):
         | Q(assigned_barangay__isnull=True)
         | Q(role__name__in=OFFICER_ROLES)
     )
-    name = getattr(hazard_type, 'name', hazard_type) or ''
-    if name.lower() == 'fire':
+    if is_bfp_hazard(hazard_type):
         users = users.filter(reach | Q(role__name=BFP_ROLE))
     else:
         users = users.filter(reach).exclude(role__name=BFP_ROLE)
@@ -177,7 +176,11 @@ def alert_recipients(publisher, barangays, hazard_type=None):
 
 
 def approvers_for(publisher):
-    """Officers who could give the second approval: anyone but the publisher."""
+    """
+    Officers who could give the second approval: anyone but the publisher.
+    Always DRRMO officers and admins, also when the BFP pushed the hazard:
+    checking an Extreme alert is the support the DRRMO gives the BFP.
+    """
     users = User.objects.filter(is_active=True, role__name__in=OFFICER_ROLES)
     if publisher is not None:
         users = users.exclude(id=publisher.id)
@@ -202,16 +205,18 @@ def notify(users, content, zone=None, category=Notification.HAZARD):
 
 def tell_bfp_of_report(report):
     """
-    A barangay's fire report, to every BFP account as soon as it is sent, so
-    the fire service can move while DRRMO decides it. The alert proper still
-    goes out once DRRMO puts it on the map.
+    A new fire or flood report, to every BFP account but the one who filed
+    it, as soon as it is sent: the BFP decides it. The alert proper goes out
+    once it is validated and put on the map. Other types are the DRRMO's.
     """
+    if not is_bfp_hazard(report.hazard_type):
+        return
     puroks = ', '.join(p.name for p in report.puroks.all())
     where = f'Barangay {report.barangay.name}' if report.barangay else 'a barangay'
     notify(
-        User.objects.filter(is_active=True, role__name=BFP_ROLE),
-        f'New fire report from {where}{f" ({puroks})" if puroks else ""}. '
-        f'DRRMO is reviewing it; the report is on your dashboard.',
+        User.objects.filter(is_active=True, role__name=BFP_ROLE).exclude(id=report.submitted_by_id),
+        f'New {type_key(report.hazard_type)} report from {where}{f" ({puroks})" if puroks else ""}. '
+        f'It is waiting on your dashboard for a decision.',
         category=Notification.REPORT,
     )
 

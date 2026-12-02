@@ -282,7 +282,7 @@ export default function HazardPanel({
   // been published. Only one form is ever open.
   const [closing, setClosing] = useState(null);
   const closeRef = useRef(null);
-  const { canPublish, canCloseFires } = useAuth();
+  const { canPublish, canHandle } = useAuth();
 
   // Go back to the Overview tab and move focus into the panel whenever a new pin is chosen
   useEffect(() => {
@@ -296,10 +296,12 @@ export default function HazardPanel({
   const others = item ? stack.filter((h) => h.id !== item.id) : [];
   const worst = stack[0]; // the stack is sorted most serious first
 
-  // Only DRRMO/Admin can close out a hazard, and only one that's still live;
-  // BFP personnel can close a fire, by resolving it and nothing else.
+  // Closing out a live hazard: BFP personnel a fire or a flood, DRRMO/Admin
+  // any other type (utils/roles.js); on a fire or flood the DRRMO assists and
+  // keeps the delivery receipts. A fire is resolved with the BFP figures.
   const isFire = (item?.type || '').toLowerCase() === 'fire';
-  const canResolve = (canPublish || (canCloseFires && isFire)) && item && (item.status || 'Active') === 'Active';
+  const live = Boolean(item) && (item.status || 'Active') === 'Active';
+  const canResolve = live && Boolean(canHandle?.(item?.type));
 
   return (
     <aside className={`pm-panel ${open ? 'is-open' : ''}`} aria-label="Hazard details">
@@ -392,15 +394,15 @@ export default function HazardPanel({
                 </dl>
 
                 {/* ---------- DRRMO: a raise to Extreme waiting for approval ---------- */}
-                {canResolve && item.pendingSeverity === 'Red' && (
+                {(canResolve || canPublish) && item.pendingSeverity === 'Red' && (
                   <p className="pm-disputed">
                     <strong>Raise to Extreme waiting for a second officer.</strong>{' '}
                     It stays {sev.label.toLowerCase()} until another officer approves it.
                   </p>
                 )}
 
-                {/* ---------- DRRMO: close the hazard out ---------- */}
-                {canResolve && (
+                {/* ---------- DRRMO or BFP: close the hazard out ---------- */}
+                {live && (canResolve || canPublish) && (
                   <div className="db-scope db-embed">
                     {canPublish && <DeliveryReceipts zoneId={item.id} />}
                     {closing === 'resolve' && (
@@ -431,35 +433,27 @@ export default function HazardPanel({
                       />
                     )}
 
-                    {!closing && canPublish && (
+                    {!closing && !canResolve && (
+                      <p className="db-hint" style={{ marginTop: 8 }}>
+                        The BFP closes this {item.type.toLowerCase()} when it is over; the DRRMO assists.
+                      </p>
+                    )}
+
+                    {!closing && canResolve && (
                       <>
                         <div className="db-btn-row">
                           <button type="button" className="db-btn db-btn-outline" onClick={() => setClosing('resolve')}>
-                            Mark as resolved
+                            {isFire ? 'Close with BFP figures' : 'Mark as resolved'}
                           </button>
                           <button type="button" className="db-btn db-btn-outline" onClick={() => setClosing('retract')}>
                             Published in error
                           </button>
                         </div>
                         <p className="db-hint" style={{ marginTop: 8 }}>
-                          Resolve a hazard that happened and is over — it becomes a
-                          historical record. Withdraw one that should never have gone
-                          out; nothing is filed as an incident.
-                        </p>
-                      </>
-                    )}
-
-                    {/* BFP: close the fire with its figures; withdrawing an alert stays with DRRMO */}
-                    {!closing && !canPublish && (
-                      <>
-                        <div className="db-btn-row">
-                          <button type="button" className="db-btn db-btn-outline" onClick={() => setClosing('resolve')}>
-                            Close with BFP figures
-                          </button>
-                        </div>
-                        <p className="db-hint" style={{ marginTop: 8 }}>
-                          When the fire is out, file it with the BFP figures. It comes off the
-                          map and becomes a historical record.
+                          {isFire
+                            ? 'When the fire is out, file it with the BFP figures: it becomes a historical record.'
+                            : 'Resolve a hazard that happened and is over: it becomes a historical record.'}
+                          {' '}Withdraw one that should never have gone out; nothing is filed as an incident.
                         </p>
                       </>
                     )}

@@ -31,7 +31,7 @@ from apps.reports.stats import (
 )
 from apps.reports.trends import MONTHS, UNSPECIFIED, hazard_order, manila_date
 from utils.audit import log_event
-from utils.permissions import IsDRRMOOfficer
+from utils.permissions import IsAnalyticsViewer
 
 UTM_51N = 32651  # metres, for barangay areas around Talisay City
 MAX_UNUSUAL = 12
@@ -111,7 +111,7 @@ def describe(hazard, series, verdict, slope, p, change, so_far, tested=None, qui
 
 
 class _Base(APIView):
-    permission_classes = [IsAuthenticated, IsDRRMOOfficer]
+    permission_classes = [IsAuthenticated, IsAnalyticsViewer]
     label = ''
 
     def get(self, request):

@@ -28,8 +28,9 @@ const PUBLIC_LINKS = [
   { to: "/what-to-do", label: "What to do" },
 ];
 
-// Barangay Personnel don't get History or Reports, and BFP Personnel get
-// History (their fires) but not Reports (matches the route gates in App.jsx).
+// Barangay Personnel don't get History or Reports. BFP Personnel get History
+// (their fires and floods), Reports & Analytics and Trend Analysis (matches the
+// route gates in App.jsx).
 // Reports & Analytics and Trend Analysis are two modules with an entry each; the old
 // /app/analytics link lands on Trend Analysis. The icons are the dashboards' own.
 const DASHBOARD = { to: "/app/dashboard", label: "Dashboard", icon: "grid" };
@@ -41,7 +42,7 @@ const STAFF_LINKS = {
   System_Admin: [DASHBOARD, HISTORY, REPORTS, TRENDS, SECURITY],
   DRRMO_Officer: [DASHBOARD, HISTORY, REPORTS, TRENDS, SECURITY],
   Barangay_Personnel: [DASHBOARD, SECURITY],
-  BFP_Personnel: [DASHBOARD, HISTORY, SECURITY],
+  BFP_Personnel: [DASHBOARD, HISTORY, REPORTS, TRENDS, SECURITY],
 };
 
 // Below this width the bar folds into the ☰ menu, signed in or out. Signed

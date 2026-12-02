@@ -23,9 +23,13 @@ RESOLVE = {'status': 'Resolved', 'hazard_subcategory': 'RIVER OVERFLOW'}
 
 
 class ResolveLinksPuroksTests(FireSetupMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.bfp = self.firefighter()  # the BFP resolves floods
+
     def resolve(self, zone):
         request = APIRequestFactory().patch('/', RESOLVE, format='json')
-        force_authenticate(request, user=self.officer)
+        force_authenticate(request, user=self.bfp)
         return HazardZoneDetailView.as_view()(request, pk=zone.pk)
 
     def test_a_flood_counts_in_the_puroks_it_overlaps_not_one_it_touches(self):

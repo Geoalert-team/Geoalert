@@ -26,10 +26,16 @@ NO_MODEL_LEVEL = 'The fire model has no level for these puroks right now, so the
 
 
 class FireDecideViewTests(FireSetupMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        # The BFP decides fires and floods; the DRRMO officers give the second approval
+        self.bfp = self.firefighter()
+        self.bfp2 = self.firefighter('firefighter2')
+
     def decide(self, report, body=None, user=None):
         factory = APIRequestFactory()
         request = factory.post('/', body, format='json') if body is not None else factory.get('/')
-        force_authenticate(request, user=user or self.officer)
+        force_authenticate(request, user=user or self.bfp)
         return IncidentReportDecideView.as_view()(request, pk=report.pk)
 
     # the reviewer's findings
@@ -53,7 +59,7 @@ class FireDecideViewTests(FireSetupMixin, TestCase):
         check = self.decide(report).data
         self.assertEqual((check['error'], check['level']), (None, 'Orange'))
         # The quick check says who it reaches before anything is sent
-        self.assertEqual((check['affected_barangays'], check['recipients']), (['Home'], 2))
+        self.assertEqual((check['affected_barangays'], check['recipients']), (['Home'], 4))
         response = self.decide(report, {'action': 'approve'})
         self.assertEqual(response.status_code, 201)
         zone = HazardZone.objects.get(pk=response.data['zone']['id'])
@@ -71,7 +77,7 @@ class FireDecideViewTests(FireSetupMixin, TestCase):
         asked_at = timezone.now() - timedelta(minutes=4)
         waiting = self.zone(self.near, pending_severity='Red', pending_by=self.officer, pending_at=asked_at)
         with model_files({self.near: 0.01, self.far: 0.08}):  # far is Red: would ask for the raise again
-            self.decide(self.report(self.far), {'action': 'attach', 'zone': str(waiting.id)}, user=self.second)
+            self.decide(self.report(self.far), {'action': 'attach', 'zone': str(waiting.id)}, user=self.bfp2)
         waiting.refresh_from_db()
         self.assertEqual((waiting.pending_at, waiting.pending_by_id), (asked_at, self.officer.id))
 
@@ -122,9 +128,9 @@ class FireDecideViewTests(FireSetupMixin, TestCase):
     def test_a_report_is_decided_once(self):
         report = self.report(self.near)
         self.assertEqual(self.decide(report, {'action': 'approve'}).status_code, 201)
-        again = self.decide(report, {'action': 'approve'}, user=self.second)
+        again = self.decide(report, {'action': 'approve'}, user=self.bfp2)
         self.assertEqual(again.status_code, 409)
-        self.assertIn('Already decided by Officer', again.data['error'])
+        self.assertIn('Already decided by Firefighter', again.data['error'])
         self.assertEqual(HazardZone.objects.count(), 1)
 
     def test_reject_needs_a_note(self):
@@ -141,6 +147,6 @@ class FireDecideViewTests(FireSetupMixin, TestCase):
 
     def test_the_old_review_refuses_fire_reports(self):
         request = APIRequestFactory().patch('/', {'status': 'Validated'}, format='json')
-        force_authenticate(request, user=self.officer)
+        force_authenticate(request, user=self.bfp)
         response = IncidentReportReviewView.as_view()(request, pk=self.report(self.near).pk)
         self.assertEqual(response.status_code, 400)

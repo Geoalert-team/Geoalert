@@ -14,8 +14,8 @@ casualties, damage, structures, alarm level). The record counts once in
 every purok its reports named, which is what the purok colours count.
 Floods and landslides keep the one-step resolve in HazardZoneDetailView.
 
-BFP personnel can do all of this as well as DRRMO: every view here only
-ever touches a fire.
+Closing is the BFP's (utils/permissions.py handles): the DRRMO assists on
+fires, it doesn't close them. Every view here only ever touches a fire.
 """
 from django.db import transaction
 from django.utils import timezone
@@ -31,7 +31,7 @@ from apps.history.bfp import ALARM_LEVELS, PROPERTY_TYPES, close_fields, exact_l
 from apps.history.models import HistoricalRecord
 from apps.reports.decide import zone_puroks
 from utils.audit import log_event
-from utils.permissions import IsBFPPersonnel
+from utils.permissions import IsBFPPersonnel, handles, refused_text
 
 
 def _is_fire(zone):
@@ -71,6 +71,8 @@ class FireCloseView(APIView):
             zone = _locked_fire(pk)
             if zone is None:
                 return Response({'error': 'Hazard zone not found'}, status=status.HTTP_404_NOT_FOUND)
+            if not handles(request.user, zone.hazard_type):
+                return Response({'error': refused_text(zone.hazard_type)}, status=status.HTTP_403_FORBIDDEN)
             if not _is_fire(zone) or zone.status not in ('Active', 'Resolving'):
                 return Response({'error': 'Only a live fire, or one that is out, can be closed.'},
                                 status=status.HTTP_409_CONFLICT)
