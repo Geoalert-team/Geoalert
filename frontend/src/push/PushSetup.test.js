@@ -105,8 +105,53 @@ test("saving new picks seeds current alerts so they don't ring", async () => {
   await click(box(el, 'Lawaan I'));
   await click(button(el, 'Save'));
   expect(mockSeed).toHaveBeenCalledWith(['b:Orange']);
-  expect(client.turnOnPush).toHaveBeenCalledWith({ barangayIds: [1, 2], allCity: false, hazardTypeIds: [] });
+  // Both barangays ticked is the whole city
+  expect(client.turnOnPush).toHaveBeenCalledWith({ barangayIds: [1, 2], allCity: true, hazardTypeIds: [] });
   expect(readPicks().barangayIds).toEqual([1, 2]);
+});
+
+test('ticking All of Talisay City ticks every barangay, and unticking it clears them', async () => {
+  const el = await render({ audience: 'resident' });
+  await click(button(el, 'Set up'));
+  await click(box(el, 'All of Talisay City'));
+  expect(box(el, 'Bulacao').checked).toBe(true);
+  expect(box(el, 'Lawaan I').checked).toBe(true);
+  await click(box(el, 'All of Talisay City'));
+  expect(box(el, 'All of Talisay City').checked).toBe(false);
+  expect(box(el, 'Bulacao').checked).toBe(false);
+  expect(box(el, 'Lawaan I').checked).toBe(false);
+  expect(button(el, 'Turn on alerts').disabled).toBe(true);
+});
+
+test('ticking every barangay ticks All of Talisay City; unticking one unticks it', async () => {
+  const el = await render({ audience: 'resident' });
+  await click(button(el, 'Set up'));
+  await click(box(el, 'Bulacao'));
+  expect(box(el, 'All of Talisay City').checked).toBe(false);
+  await click(box(el, 'Lawaan I'));
+  expect(box(el, 'All of Talisay City').checked).toBe(true);
+  await click(box(el, 'Bulacao'));
+  expect(box(el, 'All of Talisay City').checked).toBe(false);
+  expect(box(el, 'Lawaan I').checked).toBe(true);
+  await click(button(el, 'Turn on alerts'));
+  expect(client.turnOnPush).toHaveBeenCalledWith({ barangayIds: [2], allCity: false, hazardTypeIds: [] });
+});
+
+test('unticking one barangay after All of Talisay City keeps the others', async () => {
+  const el = await render({ audience: 'resident' });
+  await click(button(el, 'Set up'));
+  await click(box(el, 'All of Talisay City'));
+  await click(box(el, 'Bulacao'));
+  expect(box(el, 'All of Talisay City').checked).toBe(false);
+  expect(box(el, 'Bulacao').checked).toBe(false);
+  expect(box(el, 'Lawaan I').checked).toBe(true);
+});
+
+test('saved picks covering every barangay open with All of Talisay City ticked', async () => {
+  writePicks({ barangayIds: [1, 2], allCity: false, hazardTypeIds: [] });
+  const el = await render({ audience: 'resident' });
+  await click(button(el, 'Set up'));
+  expect(box(el, 'All of Talisay City').checked).toBe(true);
 });
 
 test('iPhone outside the Home Screen sees the install steps instead of the button', async () => {
@@ -142,6 +187,18 @@ test('denied permission shows how to allow it', async () => {
   await click(button(el, 'Turn on alerts'));
   expect(el.textContent).toContain("Notifications are blocked for this site. Allow them in your browser's site settings, then try again.");
   expect(button(el, 'Turn on alerts')).toBeUndefined();
+});
+
+test('a dismissed or hidden permission request says where to allow it, and the button stays', async () => {
+  client.turnOnPush.mockResolvedValue({ ok: false, reason: 'dismissed' });
+  const el = await render({ audience: 'resident' });
+  await click(button(el, 'Set up'));
+  await click(box(el, 'All of Talisay City'));
+  await click(button(el, 'Turn on alerts'));
+  expect(el.textContent).toContain(
+    "The browser didn't show the notification request, or it was closed. Tap the icon at the left of the address bar, open Permissions, allow Notifications, then tap Turn on alerts again."
+  );
+  expect(button(el, 'Turn on alerts')).toBeDefined();
 });
 
 test('staff turn on without picks', async () => {
@@ -215,7 +272,8 @@ test('an iPhone outside the Home Screen can still save picks for the alarm on th
   expect(el.textContent).toContain('2. Tap Add to Home Screen');
   await click(box(el, 'Lawaan I'));
   await click(button(el, 'Save'));
-  expect(readPicks()).toEqual({ barangayIds: [1, 2], allCity: false, hazardTypeIds: [] });
+  // Both barangays ticked is the whole city
+  expect(readPicks()).toEqual({ barangayIds: [1, 2], allCity: true, hazardTypeIds: [] });
   expect(mockSeed).toHaveBeenCalledWith(['b:Orange']);
   expect(client.turnOnPush).not.toHaveBeenCalled();
   expect(el.textContent).toContain('Saved.');
@@ -237,9 +295,10 @@ test('in-app browsers and blocked notifications can still save picks', async () 
   await click(button(el, 'Set up'));
   await click(button(el, 'Turn on alerts'));
   expect(el.textContent).toContain('Notifications are blocked for this site.');
+  // The whole city was saved, so every box is ticked: tapping Bulacao unticks it
   await click(box(el, 'Bulacao'));
   await click(button(el, 'Save'));
-  expect(readPicks().barangayIds).toEqual([1]);
+  expect(readPicks()).toEqual({ barangayIds: [2], allCity: false, hazardTypeIds: [] });
   expect(client.turnOnPush).toHaveBeenCalledTimes(1);
 });
 

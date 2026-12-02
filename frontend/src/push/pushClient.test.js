@@ -111,6 +111,15 @@ describe('turn on and off', () => {
     expect(pushApi.subscribe).not.toHaveBeenCalled();
   });
 
+  it('turnOnPush tells a dismissed or hidden permission request apart from a block', async () => {
+    // Chrome can mute the request (a small icon in the address bar) or the
+    // person can close it: the answer is 'default', not 'denied'
+    global.Notification.requestPermission.mockResolvedValue('default');
+    expect(await turnOnPush(null)).toEqual({ ok: false, reason: 'dismissed' });
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+    expect(pushApi.subscribe).not.toHaveBeenCalled();
+  });
+
   it('turnOnPush reports disabled when the server has no keys', async () => {
     pushApi.key.mockResolvedValue({ enabled: false, public_key: '' });
     expect(await turnOnPush(null)).toEqual({ ok: false, reason: 'disabled' });

@@ -57,7 +57,9 @@ export async function turnOnPush(picks) {
   try {
     // Must come first: it has to run inside the caller's click.
     const permission = await Notification.requestPermission();
-    if (permission !== 'granted') return { ok: false, reason: 'denied' };
+    // 'default' means the request was closed, or the browser muted it (Chrome
+    // shows a small icon in the address bar instead): not a block
+    if (permission !== 'granted') return { ok: false, reason: permission === 'denied' ? 'denied' : 'dismissed' };
 
     const { enabled, public_key: publicKey } = await pushApi.key();
     if (!enabled || !publicKey) return { ok: false, reason: 'disabled' };

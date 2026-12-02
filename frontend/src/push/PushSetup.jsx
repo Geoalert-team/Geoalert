@@ -22,6 +22,7 @@ import "./PushSetup.css";
  * from `alertKey`) so they don't sound right after saving. Staff pass nothing.
  */
 const DENIED_TEXT = "Notifications are blocked for this site. Allow them in your browser's site settings, then try again.";
+const DISMISSED_TEXT = "The browser didn't show the notification request, or it was closed. Tap the icon at the left of the address bar, open Permissions, allow Notifications, then tap Turn on alerts again.";
 
 const asList = (data) => (Array.isArray(data) ? data : data?.results || []);
 
@@ -119,12 +120,27 @@ export default function PushSetup({ audience, alerts = [] }) {
   const allTypeIds = types.map((t) => t.id);
   const ticked = pickedTypes || (storedTypes.length ? storedTypes : allTypeIds);
   const typeChoice = () => (ticked.length >= allTypeIds.length ? [] : ticked);
-  const ready = !resident || ((pickedBarangays.length > 0 || allCity) && ticked.length > 0);
+  // "All of Talisay City" and the barangay boxes move together: the whole city
+  // ticks every barangay, and every barangay ticked is the whole city
+  const allBarangayIds = barangays.map((b) => b.id);
+  const everyBarangay = allBarangayIds.length > 0 && allBarangayIds.every((id) => pickedBarangays.includes(id));
+  const wholeCity = allCity || everyBarangay;
+  const ready = !resident || ((pickedBarangays.length > 0 || wholeCity) && ticked.length > 0);
 
-  const toggle = (list, setList, id) => setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  function toggleWholeCity() {
+    setAllCity(!wholeCity);
+    if (wholeCity) setPickedBarangays([]);
+  }
+
+  function toggleBarangay(id) {
+    const current = wholeCity ? allBarangayIds : pickedBarangays;
+    const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+    setPickedBarangays(next);
+    setAllCity(allBarangayIds.length > 0 && allBarangayIds.every((x) => next.includes(x)));
+  }
 
   function currentPicks() {
-    return { barangayIds: pickedBarangays, allCity, hazardTypeIds: typeChoice() };
+    return { barangayIds: pickedBarangays, allCity: wholeCity, hazardTypeIds: typeChoice() };
   }
 
   function keepPicks() {
@@ -149,6 +165,8 @@ export default function PushSetup({ audience, alerts = [] }) {
       setMessage(resident ? "Alerts are on for this phone." : "Alerts are on for this device.");
     } else if (result.reason === "denied") {
       setDenied(true);
+    } else if (result.reason === "dismissed") {
+      setMessage(resident ? DISMISSED_TEXT : DISMISSED_TEXT.replace("Turn on alerts", "Turn on"));
     } else if (result.reason === "unsupported") {
       setSupport("unsupported");
     } else if (result.reason === "disabled") {
@@ -222,15 +240,15 @@ export default function PushSetup({ audience, alerts = [] }) {
                     <label key={b.id} className="push-check">
                       <input
                         type="checkbox"
-                        checked={pickedBarangays.includes(b.id)}
-                        onChange={() => toggle(pickedBarangays, setPickedBarangays, b.id)}
+                        checked={wholeCity || pickedBarangays.includes(b.id)}
+                        onChange={() => toggleBarangay(b.id)}
                       />
                       {b.name}
                     </label>
                   ))}
                 </div>
                 <label className="push-check">
-                  <input type="checkbox" checked={allCity} onChange={() => setAllCity((v) => !v)} />
+                  <input type="checkbox" checked={wholeCity} onChange={toggleWholeCity} />
                   All of Talisay City
                 </label>
               </fieldset>
