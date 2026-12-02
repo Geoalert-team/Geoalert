@@ -332,6 +332,9 @@ export default function IncidentReportForm({
     || barangays.find((b) => String(b.id) === String(form.barangay))?.name;
   // The report's barangay, for its region, province and city
   const reportBarangay = barangays.find((b) => String(b.id) === String(assignedId || form.barangay));
+  // The position an admin set on the account: filled in, not chosen (the
+  // server records it whatever the form sends)
+  const accountPosition = (user?.position || '').trim();
 
   return (
     <form className="adm-card brg-form" onSubmit={submit} noValidate>
@@ -551,11 +554,18 @@ export default function IncidentReportForm({
         <h3><span className="adm-step">3</span>Your details</h3>
         <div className="adm-form-grid adm-grid-2">
           <div className="adm-field">
-            <label htmlFor="brg-position">Position</label>
-            <select id="brg-position" value={form.position} onChange={(e) => set('position', e.target.value)}>
-              <option value="">Select a position</option>
-              {withCurrent(positions, form.position).map((p) => <option key={p} value={p}>{p}</option>)}
-            </select>
+            <label htmlFor={accountPosition ? undefined : 'brg-position'}>Position</label>
+            {accountPosition ? (
+              <div className="brg-locked">
+                <Icon name="user" size={16} />
+                <span><strong>{accountPosition}</strong> · from your account</span>
+              </div>
+            ) : (
+              <select id="brg-position" value={form.position} onChange={(e) => set('position', e.target.value)}>
+                <option value="">Select a position</option>
+                {withCurrent(positions, form.position).map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            )}
           </div>
           <div className="adm-field">
             <label htmlFor="brg-agency">Office or agency</label>

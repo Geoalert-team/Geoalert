@@ -337,3 +337,21 @@ class BfpRoleTests(FireSetupMixin, TestCase):
         slide = self.zone(self.near, hazard_type=self.landslide)
         self.assertEqual(self.call(HazardZoneDetailView, 'patch', {'status': 'Resolved', 'hazard_subcategory':
                                    'LANDSLIDE'}, user=self.officer, pk=slide.pk).status_code, 200)
+
+    # ---------- The reporter's position comes from the account ----------
+
+    def test_a_report_takes_the_position_on_the_account(self):
+        self.bfp.position = 'Fire Officer II'
+        self.bfp.save(update_fields=['position'])
+        response = self.filing(self.flood, position='Someone else')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(IncidentReport.objects.get(pk=response.data['id']).position, 'Fire Officer II')
+
+    def test_an_account_with_no_position_keeps_the_one_chosen(self):
+        response = self.filing(self.flood, position='Fire Officer I')
+        self.assertEqual(IncidentReport.objects.get(pk=response.data['id']).position, 'Fire Officer I')
+
+    def test_the_signed_in_account_carries_its_position(self):
+        from apps.accounts.serializers import UserSerializer
+        self.bfp.position = 'Fire Officer II'
+        self.assertEqual(UserSerializer(self.bfp).data['position'], 'Fire Officer II')

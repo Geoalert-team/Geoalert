@@ -320,8 +320,12 @@ class IncidentReportListCreateView(APIView):
         # fails halfway would otherwise leave a report claiming pictures it
         # does not have, which is worse than a submission that plainly
         # failed and can be retried.
+        # The reporter's position is the one on their account, set by an
+        # admin; the form's choice counts only for an account without one
+        account_position = (request.user.position or '').strip()
+        extra = {'position': account_position} if account_position else {}
         with transaction.atomic():
-            report = serializer.save(submitted_by=request.user)
+            report = serializer.save(submitted_by=request.user, **extra)
         log_event(
             request, 'SUBMIT_REPORT', 'incident_report', report.id,
             f'{getattr(report.hazard_type, "name", "No type")} report for '

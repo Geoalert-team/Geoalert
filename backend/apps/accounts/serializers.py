@@ -23,8 +23,10 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
+        # position fills in the report form's "Position" (set by an admin)
         fields = ['id', 'full_name', 'email', 'role', 'is_active', 'created_at', 'two_factor_enabled',
-                  'assigned_barangay', 'assigned_barangay_name', 'must_change_password']
+                  'assigned_barangay', 'assigned_barangay_name', 'must_change_password', 'position']
+        read_only_fields = ['position']
 
 
 class LoginSerializer(serializers.Serializer):
