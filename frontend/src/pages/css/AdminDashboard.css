@@ -459,3 +459,9 @@ button.adm-system:hover { border-color: var(--adm-line-strong); }
 .adm-setting.has-error input { border-color: #e9958c; }
 .adm-setting-msg { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .adm-settings-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+
+/* Blocked networks, under the accounts on the Users tab (admin/BlockedNetworks.jsx) */
+.adm-networks { margin-top: 20px; }
+.adm-networks-head { padding: 18px 20px 0; margin-bottom: 12px; }
+.adm-networks-head p { color: var(--db-soft); font-size: .88rem; max-width: 70ch; }
+.adm-networks > .adm-empty { padding: 0 20px 20px; }

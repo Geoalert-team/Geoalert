@@ -35,7 +35,7 @@ from apps.accounts.password_reset import (
 )
 from apps.accounts.serializers import LoginSerializer, UserSerializer, TwoFactorCodeSerializer
 from utils import login_throttle, reset_throttle
-from utils.audit import log_event
+from utils.audit import client_ip, log_event
 from utils.security_cache import SecurityCacheProxy
 from utils.session_limits import start_session_clock
 from utils.system_settings import get_setting
@@ -48,7 +48,7 @@ cache = SecurityCacheProxy()
 # round, and the third round blocks it until a System Administrator unlocks
 # it (apps/accounts/lockout.py). A System Administrator sets how many and the
 # first lock's minutes from the configuration panel (utils/system_settings.py).
-from apps.accounts import devices, lockout  # noqa: E402
+from apps.accounts import devices, lockout, networks  # noqa: E402
 from apps.accounts.lockout import lock_minutes, max_failed_logins  # noqa: E402,F401
 
 
@@ -71,6 +71,15 @@ def log_failure(request, user, outcome, what):
     log_event(request, action, 'app_user', user.id, f'{user.email}: {what}{lockout.describe(outcome)}', user=user)
     if outcome and outcome[0] == 'blocked':
         lockout.tell_admins(user)
+        networks.strike(request, client_ip(request), user.email)  # the network it came from climbs too
+
+
+def network_refused(request, email):
+    """The refusal for a new device on a network that blocked accounts (networks.py), logged, or None."""
+    refused = networks.refusal(client_ip(request))
+    if refused:
+        log_event(request, 'LOGIN_BLOCKED_NETWORK', 'app_user', '', f'{email}: {refused["code"]}')
+    return refused
 
 # Wrong 2FA codes allowed in one login attempt before it is cancelled.
 MAX_2FA_TRIES = 5
@@ -108,12 +117,12 @@ def _unknown_email_locked(email):
     try:
         count, until = cache.get(key) or (0, None)
         if until is not None and until > now:
-            return lockout.refusal(until, now)
-        count, until, _ = lockout.step(count, until, now)
+            return lockout.refusal(until, now), None
+        count, until, outcome = lockout.step(count, until, now)
         cache.set(key, (count, until), 60 * 60 * 24 * 30)
+        return None, outcome
     except Exception:
-        pass  # a cache outage must not stop anyone signing in
-    return None
+        return None, None  # a cache outage must not stop anyone signing in
 
 def _count_ip_failure(request, email):
     if login_throttle.record_failure(request):
@@ -219,11 +228,17 @@ class LoginView(APIView):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             _spend_a_password_check(password)
+            # No account, so never a trusted device: a refused network refuses it
+            refused = network_refused(request, email)
+            if refused:
+                return Response(refused, status=status.HTTP_429_TOO_MANY_REQUESTS)
             _count_ip_failure(request, email)
-            refused = _unknown_email_locked(email)
+            refused, outcome = _unknown_email_locked(email)
             if refused:
                 log_event(request, 'LOGIN_BLOCKED_LOCKED', 'app_user', '', f'{email} (no such account)')
                 return Response(refused, status=status.HTTP_423_LOCKED)
+            if outcome and outcome[0] == 'blocked':
+                networks.strike(request, client_ip(request), email)
             log_event(request, 'LOGIN_FAILED', 'app_user', '', f'{email} (no such account)')
             return Response(INVALID, status=status.HTTP_401_UNAUTHORIZED)
 
@@ -234,6 +249,12 @@ class LoginView(APIView):
         # lock is for everyone else, so it can't keep the owner out
         # (devices.py). Its own wrong passwords count on it instead.
         device = devices.trusted(request, user)
+        # A network that blocked accounts refuses new devices for every
+        # email; this account's own devices still get through (networks.py)
+        if device is None:
+            refused = network_refused(request, email)
+            if refused:
+                return Response(refused, status=status.HTTP_429_TOO_MANY_REQUESTS)
         if user.is_locked() and device is None:
             log_event(request, 'LOGIN_BLOCKED_LOCKED', 'app_user', user.id, user.email, user=user)
             return Response(lockout.refusal(user.locked_until), status=status.HTTP_423_LOCKED)

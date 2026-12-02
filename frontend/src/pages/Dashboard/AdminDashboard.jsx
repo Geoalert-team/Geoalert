@@ -3,6 +3,7 @@ import PublicNavbar from '../../components/Navbar/PublicNavbar';
 import { useAuth } from '../../context/AuthContext';
 import { adminApi } from '../../api/adminApi';
 import UsersTab from './admin/UsersTab';
+import BlockedNetworks from './admin/BlockedNetworks';
 import LogsTab, { ActionTag } from './admin/LogsTab';
 import AlertsTab from './admin/AlertsTab';
 import SettingsTab from './admin/SettingsTab';
@@ -336,16 +337,19 @@ export default function AdminDashboard() {
         )}
 
         {tab === 'users' && (
-          <UsersTab
-            users={users}
-            roles={roles}
-            currentUser={currentUser}
-            loading={usersLoading}
-            onChanged={refreshAll}
-            notify={notify}
-            formRequest={formRequest}
-            clearFormRequest={() => setFormRequest(false)}
-          />
+          <>
+            <UsersTab
+              users={users}
+              roles={roles}
+              currentUser={currentUser}
+              loading={usersLoading}
+              onChanged={refreshAll}
+              notify={notify}
+              formRequest={formRequest}
+              clearFormRequest={() => setFormRequest(false)}
+            />
+            <BlockedNetworks notify={notify} />
+          </>
         )}
 
         {tab === 'alerts' && <AlertsTab />}

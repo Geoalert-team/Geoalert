@@ -269,6 +269,7 @@ class InviteAcceptViewTests(SimpleTestCase):
 # ---------- Login ----------
 
 @override_settings(CACHES=LOCMEM)
+@mock.patch(AUTH + 'network_refused', return_value=None)  # no database here; networks.py reads the audit log
 @mock.patch(AUTH + 'lock_minutes', return_value=30)
 @mock.patch(AUTH + 'max_failed_logins', return_value=5)
 @mock.patch.object(User, 'save')

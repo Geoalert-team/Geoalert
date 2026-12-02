@@ -43,6 +43,11 @@ export const adminApi = {
     unlock: (id) =>
       client.post(`/api/admin-dashboard/users/${id}/unlock/`).then((r) => r.data),
   },
+  // Networks refused for new devices after their wrong passwords blocked accounts
+  networks: {
+    list: () => client.get('/api/admin-dashboard/networks/').then((r) => r.data),
+    unblock: (ip) => client.post('/api/admin-dashboard/networks/unblock/', { ip }).then((r) => r.data),
+  },
 
   logs: (params) =>
     client.get('/api/admin-dashboard/logs/', { params }).then((r) => r.data),

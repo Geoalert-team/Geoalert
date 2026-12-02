@@ -83,9 +83,11 @@ class SignInLadderTests(TestCase):
         self.admin = User.objects.create_user(email='admin@test.ph', password=PASSWORD, full_name='Admin',
                                               role=Role.objects.get_or_create(name='System_Admin')[0])
 
-    def sign_in(self, password, email=None):
+    def sign_in(self, password, email=None, elsewhere=False):
+        # elsewhere: another network than the one the wrong passwords came from
+        extra = {'REMOTE_ADDR': '10.9.8.7'} if elsewhere else {}
         return Client().post('/api/auth/login/', {'email': email or self.user.email, 'password': password},
-                             content_type='application/json')
+                             content_type='application/json', **extra)
 
     def wrong_round(self, email=None):
         return [self.sign_in('Wrong-pass-123', email) for _ in range(5)]
@@ -115,9 +117,11 @@ class SignInLadderTests(TestCase):
         self.wrong_round()
         self.user.refresh_from_db()
         self.assertTrue(lockout.is_blocked(self.user))
-        # Even the right password is refused now, and stays refused
-        response = self.sign_in(PASSWORD)
+        # Even the right password is refused now, from any new device; on the
+        # network the wrong passwords came from, every email is (networks.py)
+        response = self.sign_in(PASSWORD, elsewhere=True)
         self.assertEqual((response.status_code, response.json()['code']), (423, 'account_blocked'))
+        self.assertEqual(self.sign_in(PASSWORD).json()['code'], 'network_refused')
         self.assertTrue(AuditLog.objects.filter(action='ACCOUNT_BLOCKED').exists())
         notice = Notification.objects.get(recipient=self.admin)
         self.assertIn('Officer (officer@test.ph) was blocked after repeated failed sign-ins', notice.content)
@@ -179,11 +183,13 @@ class SignInLadderTests(TestCase):
             security_cache.set(key, (count, timezone.now() - timedelta(seconds=1)), 3600)
             self.wrong_round(nobody)
             count, _ = security_cache.get(key)
-            answer = self.sign_in('x', nobody).json()
+            answer = self.sign_in('x', nobody, elsewhere=minutes is None).json()
             if minutes:
                 self.assertEqual(answer['error'], f'Account locked. Try again in {minutes} minutes.')
             else:
                 self.assertEqual(answer['code'], 'account_blocked')
+                # and the network it came from is refused for every email
+                self.assertEqual(self.sign_in(PASSWORD).json()['code'], 'network_refused')
 
 
 @override_settings(CACHES=LOCMEM)
@@ -200,9 +206,9 @@ class TrustedDeviceTests(TestCase):
         self.owner = Client()      # the officer's own phone
         self.stranger = Client()   # someone else, anywhere
 
-    def sign_in(self, client, password, user=None):
+    def sign_in(self, client, password, user=None, **extra):
         return client.post('/api/auth/login/', {'email': (user or self.user).email, 'password': password},
-                           content_type='application/json')
+                           content_type='application/json', **extra)
 
     def block(self):
         User.objects.filter(pk=self.user.pk).update(failed_login_count=15, locked_until=lockout.BLOCKED_UNTIL)
@@ -218,12 +224,15 @@ class TrustedDeviceTests(TestCase):
                 self.sign_in(self.stranger, 'Wrong-pass-123')
         self.user.refresh_from_db()
         self.assertTrue(lockout.is_blocked(self.user))
-        self.assertEqual(self.sign_in(self.stranger, PASSWORD).json()['code'], 'account_blocked')
-        # The owner on their own phone isn't kept out, and the block stays for everyone else
+        self.assertEqual(self.sign_in(Client(), PASSWORD, REMOTE_ADDR='10.9.8.7').json()['code'],
+                         'account_blocked')
+        self.assertEqual(self.sign_in(self.stranger, PASSWORD).json()['code'], 'network_refused')
+        # The owner on their own phone isn't kept out, even on the stranger's
+        # network, and the block stays for everyone else
         self.assertEqual(self.sign_in(self.owner, PASSWORD).status_code, 200)
         self.user.refresh_from_db()
         self.assertTrue(lockout.is_blocked(self.user))
-        self.assertEqual(self.sign_in(self.stranger, PASSWORD).status_code, 423)
+        self.assertEqual(self.sign_in(Client(), PASSWORD, REMOTE_ADDR='10.9.8.7').status_code, 423)
 
     def test_wrong_passwords_on_a_trusted_device_untrust_it_for_good(self):
         self.sign_in(self.owner, PASSWORD)
@@ -270,3 +279,97 @@ class TrustedDeviceTests(TestCase):
         cache.clear()  # used codes are remembered; this is a later sign-in
         self.assertEqual(self.sign_in(self.owner, PASSWORD).json(), {'require_2fa': True})
         self.assertEqual(code().status_code, 200)
+
+
+@override_settings(CACHES=LOCMEM)
+class NetworkLadderTests(TestCase):
+    """networks.py: a network that blocks accounts is refused for new devices, 15 min, 30 min, blocked."""
+
+    def setUp(self):
+        cache.clear()
+        role = Role.objects.get_or_create(name='DRRMO_Officer')[0]
+        self.users = [User.objects.create_user(email=f'officer{i}@test.ph', password=PASSWORD, full_name=f'Officer {i}',
+                                               role=role) for i in range(4)]
+        self.admin = User.objects.create_user(email='admin@test.ph', password=PASSWORD, full_name='Admin',
+                                              role=Role.objects.get_or_create(name='System_Admin')[0])
+        self.owner = Client()  # officer0's own phone, on the same network as the stranger
+        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).status_code, 200)
+        self.stranger = Client()
+
+    def sign_in(self, client, user, password):
+        return client.post('/api/auth/login/', {'email': user.email, 'password': password},
+                           content_type='application/json')
+
+    def block(self, user):
+        """The third round of wrong passwords, from the stranger: blocks the account."""
+        User.objects.filter(pk=user.pk).update(failed_login_count=10,
+                                               locked_until=timezone.now() - timedelta(seconds=1))
+        cache.clear()  # the 20-per-15-minutes limit is a separate guard
+        for _ in range(5):
+            self.sign_in(self.stranger, user, 'Wrong-pass-123')
+
+    def time_passes(self, minutes):
+        """Move the network's strikes back, as the clock would."""
+        AuditLog.objects.filter(action='NETWORK_REFUSED').update(
+            created_at=timezone.now() - timedelta(minutes=minutes))
+        cache.clear()
+
+    def test_fifteen_minutes_then_thirty_then_blocked_for_every_email_on_new_devices(self):
+        self.block(self.users[1])
+        # The stranger can't go on to the next email from this network
+        response = self.sign_in(self.stranger, self.users[2], 'Wrong-pass-123')
+        self.assertEqual((response.status_code, response.json()['code']), (429, 'network_refused'))
+        self.assertIn('15 minutes', response.json()['error'])
+        # A new device of anyone's is refused too, but the owner's own phone isn't
+        self.assertEqual(self.sign_in(Client(), self.users[3], PASSWORD).status_code, 429)
+        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).status_code, 200)
+
+        self.time_passes(16)
+        self.block(self.users[2])
+        self.assertIn('30 minutes', self.sign_in(self.stranger, self.users[3], 'x').json()['error'])
+
+        self.time_passes(31)
+        self.block(self.users[3])
+        response = self.sign_in(self.stranger, self.users[1], 'x')
+        self.assertEqual(response.json()['code'], 'network_blocked')
+        self.assertTrue(Notification.objects.filter(recipient=self.admin, content__contains='was blocked for new devices').exists())
+        self.time_passes(60 * 24 * 5)  # blocked stays blocked, days later
+        self.assertEqual(self.sign_in(Client(), self.users[3], PASSWORD).json()['code'], 'network_blocked')
+        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).status_code, 200)
+
+    def test_an_admin_unblocks_a_network(self):
+        from apps.accounts import networks
+        for user in self.users[1:]:
+            self.block(user)
+            self.time_passes(31)
+        self.assertEqual([r['blocked'] for r in networks.listing()], [True])
+        admin = Client()
+        admin.force_login(self.admin)
+        self.assertEqual(admin.get('/api/admin-dashboard/networks/').json()['results'][0]['ip'], '127.0.0.1')
+        self.assertEqual(admin.post('/api/admin-dashboard/networks/unblock/', {'ip': 'nonsense'},
+                                    content_type='application/json').status_code, 400)
+        self.assertEqual(admin.post('/api/admin-dashboard/networks/unblock/', {'ip': '127.0.0.1'},
+                                    content_type='application/json').status_code, 200)
+        self.assertEqual(networks.listing(), [])
+        User.objects.filter(pk=self.users[3].pk).update(failed_login_count=0, locked_until=None)
+        self.assertEqual(self.sign_in(Client(), self.users[3], PASSWORD).status_code, 200)
+
+    def test_emails_with_no_account_strike_the_network_too(self):
+        from apps.accounts.views import cache as security_cache
+        key = 'geoalert:login-fail:nobody@test.ph'
+        cache.clear()
+        security_cache.set(key, (10, timezone.now() - timedelta(seconds=1)), 3600)
+        for _ in range(5):
+            self.stranger.post('/api/auth/login/', {'email': 'nobody@test.ph', 'password': 'x'},
+                               content_type='application/json')
+        self.assertEqual(self.sign_in(self.stranger, self.users[1], PASSWORD).json()['code'], 'network_refused')
+
+    def test_the_ladder(self):
+        from apps.accounts import networks
+        with self.settings():
+            t = [NOW, NOW + timedelta(minutes=20), NOW + timedelta(minutes=60)]
+            self.assertEqual(networks._ladder(t[:1], NOW), (1, NOW + timedelta(minutes=15)))
+            self.assertEqual(networks._ladder(t[:2], t[1]), (2, t[1] + timedelta(minutes=30)))
+            self.assertTrue(lockout.is_blocked_until(networks._ladder(t, t[2])[1]))
+            # A refusal that ran out a day ago is forgotten
+            self.assertEqual(networks._ladder(t[:1], NOW + timedelta(days=2)), (0, None))
