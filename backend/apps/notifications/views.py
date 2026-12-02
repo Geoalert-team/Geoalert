@@ -44,12 +44,16 @@ class NotificationListView(APIView):
         notes = (
             Notification.objects
             .filter(recipient=request.user)
+            # Everything the serializer reads, so a longer list costs no extra
+            # queries (the alarm reads the zone's type and status)
             .select_related(
                 'hazard_zone',
+                'hazard_zone__hazard_type',
                 'hazard_alert',
                 'hazard_alert__hazard_type',
                 'hazard_alert__hazard_zone',
                 'hazard_alert__hazard_zone__barangay',
+                'hazard_alert__hazard_zone__hazard_type',
             )
         )
 

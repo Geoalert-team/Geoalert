@@ -7,28 +7,35 @@ import notificationsApi from '../api/notificationsApi';
  * @param {object}  opts
  * @param {boolean} opts.enabled    Set false when logged out so it doesn't poll (avoids 403s).
  * @param {number}  opts.intervalMs Poll interval, default 30s.
+ * @param {number}  opts.hiddenIntervalMs  A hidden tab still refreshes, at most this often (60s),
+ *                                  so an alarm can ring while the tab is in the background.
  * @param {number}  opts.limit      How many rows to fetch, default 30.
  *
- * Returns: { notifications, unreadCount, loading, error, refresh, markRead, markAllRead }
+ * Returns: { notifications, unreadCount, loading, error, ready, refresh, markRead, markAllRead }
+ * `ready` turns true once the first list has arrived.
  *
  * unreadCount comes from the server, not from counting the fetched rows —
  * the endpoint only returns the most recent `limit` notifications, so a
  * local count would stop rising once the user had more unread than that.
  */
-export function useNotifications({ enabled = true, intervalMs = 30000, limit = 30 } = {}) {
+export function useNotifications({ enabled = true, intervalMs = 30000, hiddenIntervalMs = 60000, limit = 30 } = {}) {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [ready, setReady] = useState(false);
   const mounted = useRef(true);
+  const lastRun = useRef(0);
 
   const refresh = useCallback(async () => {
+    lastRun.current = Date.now();
     try {
       const data = await notificationsApi.list({ limit });
       if (!mounted.current) return;
       setNotifications(Array.isArray(data?.results) ? data.results : []);
       setUnreadCount(Number(data?.unread_count) || 0);
       setError(null);
+      setReady(true);
     } catch (err) {
       if (mounted.current) setError(err.message);
     } finally {
@@ -49,10 +56,13 @@ export function useNotifications({ enabled = true, intervalMs = 30000, limit = 3
     setLoading(true);
     refresh();
 
+    // Half a tick of slack: Chrome lines hidden timers up to whole minutes, so
+    // a tick can land just under 60 s and would otherwise wait another minute
+    const hiddenWait = hiddenIntervalMs - intervalMs / 2;
     const timer = setInterval(() => {
-      // A backgrounded tab doesn't need to keep hitting the API; the next
-      // visible tick catches up. Saves a poll every 30s per open tab.
-      if (document.visibilityState === 'hidden') return;
+      // A backgrounded tab polls less often (the alarm still has to ring);
+      // the next visible moment catches up at once.
+      if (document.visibilityState === 'hidden' && Date.now() - lastRun.current < hiddenWait) return;
       refresh();
     }, intervalMs);
 
@@ -67,7 +77,7 @@ export function useNotifications({ enabled = true, intervalMs = 30000, limit = 3
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [enabled, intervalMs, refresh]);
+  }, [enabled, intervalMs, hiddenIntervalMs, refresh]);
 
   // Optimistic update, corrected by a re-fetch if the request fails.
   const markRead = useCallback(async (id) => {
@@ -106,7 +116,7 @@ export function useNotifications({ enabled = true, intervalMs = 30000, limit = 3
     }
   }, [refresh]);
 
-  return { notifications, unreadCount, loading, error, refresh, markRead, markAllRead };
+  return { notifications, unreadCount, loading, error, ready, refresh, markRead, markAllRead };
 }
 
 export default useNotifications;

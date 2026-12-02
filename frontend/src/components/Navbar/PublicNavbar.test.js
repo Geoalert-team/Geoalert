@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import PublicNavbar from './PublicNavbar';
 import { useAuth } from '../../context/AuthContext';
+import { forgetStaffPush } from '../../push/pushClient';
 
 jest.mock('../../context/AuthContext', () => ({ useAuth: jest.fn() }));
 // The bell polls the API; only where it sits matters here
+jest.mock('../../push/pushClient', () => ({ forgetStaffPush: jest.fn() }));
 jest.mock('./NotificationBell', () => () => <div data-testid="bell" />);
 jest.mock('./ResidentAlertBell', () => () => <div data-testid="alerts" />);
 
@@ -155,3 +157,16 @@ test('Log out signs out', async () => {
   expect(auth.logout).toHaveBeenCalledTimes(1);
 });
 
+
+test("logging out forgets this device's staff push, and still logs out when that fails", async () => {
+  for (const fail of [() => { throw new Error('boom'); }, () => Promise.reject(new Error('nope'))]) {
+    forgetStaffPush.mockReset();
+    forgetStaffPush.mockImplementation(fail);
+    const auth = staff('DRRMO_Officer');
+    const el = render(auth);
+    act(() => { el.querySelector('.pn-acct-btn').click(); });
+    await act(async () => { el.querySelector('.pn-acct-logout').click(); });
+    expect(forgetStaffPush).toHaveBeenCalledTimes(1);
+    expect(auth.logout).toHaveBeenCalledTimes(1);
+  }
+});

@@ -5,6 +5,7 @@ import NotificationBell from "./NotificationBell";
 import ResidentAlertBell from "./ResidentAlertBell";
 import AccountMenu, { AccountPanel } from "./AccountMenu";
 import useMediaQuery from "./useMediaQuery";
+import { forgetStaffPush } from "../../push/pushClient";
 import logo from "../../assets/images/logo1.png";
 import "./css/PublicNavbar.css";
 
@@ -67,6 +68,10 @@ export default function PublicNavbar() {
 
   function handleLogout() {
     setMenuOpen(false);
+    // Stop this device's staff alerts before the session goes; never waits, never fails the logout
+    try {
+      Promise.resolve(forgetStaffPush()).catch(() => {});
+    } catch { /* ignore */ }
     logout(); // signs out on screen at once; the request finishes behind it
     navigate("/");
   }

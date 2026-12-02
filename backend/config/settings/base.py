@@ -44,6 +44,7 @@ LOCAL_APPS = [
     'apps.admin_dashboard',
     'apps.news',
     'apps.tutorials',
+    'apps.push',
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -272,6 +273,11 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 25,
+    # Scoped throttles for the public push endpoints (apps/push/views.py)
+    'DEFAULT_THROTTLE_RATES': {
+        'push-subscribe': '30/hour',
+        'push-test': '6/hour',
+    },
 }
 
 CORS_ALLOWED_ORIGINS = env.list('CORS_ORIGIN', default=['http://localhost:3000'])
@@ -340,6 +346,16 @@ PASSWORD_RESET_TIMEOUT = 3600
 # Longer than a reset link: new staff may not read their email the same day.
 ACCOUNT_INVITE_TIMEOUT = 3 * 24 * 3600
 FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:3000')
+
+# Web Push for validated hazard alerts (apps/push). Push is off until both keys
+# are set; make a pair with `python manage.py make_vapid_keys`. The subject
+# defaults to the site's https URL (FRONTEND_URL), never an email.
+VAPID_PUBLIC_KEY = env('VAPID_PUBLIC_KEY', default='')
+VAPID_PRIVATE_KEY = env('VAPID_PRIVATE_KEY', default='')
+VAPID_SUBJECT = env('VAPID_SUBJECT', default='')
+# True sends inline instead of in a thread. Tests switch it on with
+# override_settings; leave it off in production.
+PUSH_SEND_INLINE = env.bool('PUSH_SEND_INLINE', default=False)
 
 
 GDAL_LIBRARY_PATH = env('GDAL_LIBRARY_PATH', default=str(

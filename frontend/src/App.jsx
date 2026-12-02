@@ -17,6 +17,8 @@ import Security from "./pages/Security";
 import ReportsAnalytics from "./pages/ReportsAnalytics";
 import TrendAnalysis from "./pages/TrendAnalysis";
 import { TRENDS_PATH } from "./pages/paths";
+import { AlarmProvider } from "./alarm/AlarmContext";
+import AlarmBanner from "./alarm/AlarmBanner";
 
 function AppRoutes() {
   const { pathname } = useLocation();
@@ -100,7 +102,12 @@ export default function App() {
       {/* React Router v7's behaviour now: state updates in a transition, and
           relative links resolved the new way inside "*" routes (none here) */}
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <AppRoutes />
+        {/* Above the routes: each page renders its own bells, but a ringing
+            alarm and its banner carry on across navigation */}
+        <AlarmProvider>
+          <AlarmBanner />
+          <AppRoutes />
+        </AlarmProvider>
       </BrowserRouter>
     </AuthProvider>
   );

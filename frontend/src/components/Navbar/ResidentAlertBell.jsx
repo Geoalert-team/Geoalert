@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useHazardAlerts } from "../../hooks/useHazardAlerts";
+import { hazardsApi } from "../../api/hazardsApi";
+import { useAlarm } from "../../alarm/AlarmContext";
+import AlarmSoundRow from "../../alarm/AlarmSoundRow";
+import { hasRung, readPicks, readShowing, writeShowing } from "../../alarm/memory";
+import { endedRingEvents, matchesPicks, residentRingEvents } from "../../alarm/ringRules";
+import PushSetup from "../../push/PushSetup";
 import { hazardIconPath, severityInfo } from "../Map/hazardInfo";
 import { alertKey, placesText, unseenAlerts } from "../../utils/hazardAlerts";
 import { timeAgo } from "../../utils/timeAgo";
@@ -21,6 +27,7 @@ import "./css/NotificationBell.css";
  * as real notifications.
  */
 const SEEN_KEY = "geoalert.seenHazardAlerts";
+const ENDED_MARGIN_MS = 15 * 60 * 1000;
 
 function readSeen() {
   try {
@@ -46,6 +53,49 @@ const BELL = (
   </>
 );
 
+// When new alerts arrive: ring the unseen ones, then chime ALL CLEAR for zones
+// that were showing and have ended. Resolves true when the all-clear check
+// failed, so the next poll tries again.
+async function offerRings(list, alarm) {
+  const picks = readPicks();
+  const first = alarm.firstLoad("resident");
+  const seenKeys = readSeen();
+  const events = residentRingEvents(list, {
+    now: Date.now(), seenKeys, picks, hasRung, firstLoad: first,
+  });
+  alarm.offer(events);
+  if (first) {
+    // Older unseen alerts keep their badge but never ring later (or after a remount)
+    const offered = new Set(events.map((e) => e.key));
+    alarm.seed(list.filter((a) => matchesPicks(a, picks) && !seenKeys.includes(alertKey(a)) && !offered.has(alertKey(a)))
+      .map(alertKey));
+  }
+  alarm.loaded("resident");
+
+  const current = list.filter((a) => matchesPicks(a, picks)).map((a) => a.id);
+  const showing = readShowing();
+  const missing = showing ? showing.ids.filter((id) => !current.includes(id)) : [];
+  if (missing.length === 0) {
+    writeShowing(current, Date.now());
+    return false;
+  }
+  try {
+    // A margin for a device clock that runs fast: the server caps the look-back
+    // at 48 hours, and the showing ids and the rang list stop any repeat
+    const since = new Date(showing.at - ENDED_MARGIN_MS).toISOString();
+    const ended = await hazardsApi.ended(since);
+    alarm.offer(endedRingEvents(ended?.results || [], {
+      now: Date.now(), showingIds: missing, picks, hasRung, firstLoad: first,
+    }));
+    writeShowing(current, Date.now());
+    return false;
+  } catch {
+    // Keep the old time so the next poll asks again
+    writeShowing([...current, ...missing], showing.at);
+    return true;
+  }
+}
+
 export default function ResidentAlertBell() {
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(readSeen);
@@ -56,7 +106,10 @@ export default function ResidentAlertBell() {
   const ref = useRef(null);
   const lastUnseen = useRef(null);
   const navigate = useNavigate();
-  const alerts = useHazardAlerts();
+  const alarm = useAlarm();
+  const alarmRef = useRef(alarm);
+  alarmRef.current = alarm;
+  const alerts = useHazardAlerts({ onData: (list) => offerRings(list, alarmRef.current) });
 
   const unseen = unseenAlerts(alerts || [], seen);
   const unseenCount = unseen.length;
@@ -106,7 +159,10 @@ export default function ResidentAlertBell() {
   }
 
   function toggle() {
-    if (!open) setFreshIds(new Set(unseen.map((a) => a.id)));
+    if (!open) {
+      setFreshIds(new Set(unseen.map((a) => a.id)));
+      alarm.seenNow();
+    }
     setOpen((o) => !o);
   }
 
@@ -126,6 +182,8 @@ export default function ResidentAlertBell() {
         aria-haspopup="dialog"
         aria-label={`Hazard alerts${unseenCount ? `, ${unseenCount} new` : ""}`}
         onClick={toggle}
+        onPointerDown={alarm.seenNow}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") alarm.seenNow(); }}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">{BELL}</svg>
         {unseenCount > 0 && <span className="pn-bell-badge">{unseenCount > 99 ? "99+" : unseenCount}</span>}
@@ -140,6 +198,9 @@ export default function ResidentAlertBell() {
             </div>
             <Link to="/map" className="nb-markall" onClick={() => setOpen(false)}>Open the map</Link>
           </div>
+
+          <AlarmSoundRow currentKeys={(alerts || []).map(alertKey)} />
+          <PushSetup audience="resident" alerts={alerts || []} />
 
           <div className="nb-body">
             {alerts === null ? (

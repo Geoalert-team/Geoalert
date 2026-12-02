@@ -34,6 +34,35 @@ class HazardZoneGeoSerializer(GeoFeatureModelSerializer):
     pins = serializers.SerializerMethodField()
     started_at = serializers.SerializerMethodField()
 
+    hazard_type_id = serializers.IntegerField(read_only=True, default=None)
+    barangay_ids = serializers.SerializerMethodField()
+    barangay_names = serializers.SerializerMethodField()
+    alerted_at = serializers.SerializerMethodField()
+
+    def _affected(self, obj):
+        """Every barangay the zone touches; a spatial query, so once per object."""
+        cached = getattr(obj, '_affected_cache', None)
+        if cached is None:
+            from apps.hazards.alerts import affected_barangays
+            cached = sorted(affected_barangays(obj), key=lambda b: b.id)
+            obj._affected_cache = cached
+        return cached
+
+    def get_barangay_ids(self, obj):
+        return [b.id for b in self._affected(obj)]
+
+    def get_barangay_names(self, obj):
+        return [b.name for b in self._affected(obj)]
+
+    def get_alerted_at(self, obj):
+        """When residents were last alerted (the latest alert's time); null when never."""
+        if hasattr(obj, 'latest_alert_at'):
+            latest = obj.latest_alert_at
+        else:
+            from django.db.models import Max
+            latest = obj.hazardalert_set.aggregate(m=Max('created_at'))['m']
+        return serializers.DateTimeField().to_representation(latest) if latest else None
+
     def get_started_at(self, obj):
         """When it started by its reports (the earliest); null for a zone drawn with no report."""
         started = [r.started_at for r in obj.incidentreport_set.all() if r.started_at]
@@ -98,6 +127,8 @@ class HazardZoneGeoSerializer(GeoFeatureModelSerializer):
             # A fire made from reports: one pin per purok, drawn instead of
             # the zone's shading and outline
             'pins',
+            # What the resident bell matches on and times its window by
+            'hazard_type_id', 'barangay_ids', 'barangay_names', 'alerted_at',
         ]
 
 

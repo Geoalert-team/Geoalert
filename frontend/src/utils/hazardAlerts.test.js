@@ -58,3 +58,24 @@ test('placesText lists a few places, then counts the rest', () => {
   expect(placesText(['Bulacao', 'Pooc', 'Lagtang'])).toBe('Bulacao, Pooc and Lagtang');
   expect(placesText(['Bulacao', 'Pooc', 'Lagtang', 'Tabunok'])).toBe('Bulacao, Pooc and 2 more');
 });
+
+test('maps barangayIds, hazardTypeId and alertedAt, preferring barangay_names', () => {
+  const [a] = activeAlerts({
+    features: [zone('a', {
+      severity: 'Red', barangay_name: 'Lawaan I', barangay_names: ['Lawaan I', 'Bulacao'],
+      barangay_ids: [4, 7], hazard_type_id: 2, alerted_at: '2026-12-02T01:00:00Z',
+    })],
+  });
+  expect(a.barangays).toEqual(['Lawaan I', 'Bulacao']);
+  expect(a.barangayIds).toEqual([4, 7]);
+  expect(a.hazardTypeId).toBe(2);
+  expect(a.alertedAt).toBe('2026-12-02T01:00:00Z');
+});
+
+test('still works with only barangay_name and none of the new properties', () => {
+  const [a] = activeAlerts({ features: [zone('a', { severity: 'Red', barangay_name: 'Lawaan I' })] });
+  expect(a.barangays).toEqual(['Lawaan I']);
+  expect(a.barangayIds).toEqual([]);
+  expect(a.hazardTypeId).toBeNull();
+  expect(a.alertedAt).toBeNull();
+});

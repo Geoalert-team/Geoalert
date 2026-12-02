@@ -49,4 +49,9 @@ export const hazardsApi = {
   // public map and out of the reports, so this is the only place they show.
   retracted: (limit) =>
     client.get('/api/hazards/retracted/', { params: limit ? { limit } : {} }).then((r) => r.data),
+
+  // Zones that ended (resolved or withdrawn) since a time, for the all-clear chime.
+  // Answers { results: [{ id, type, hazard_type_id, severity, barangay_ids,
+  // barangay_names, outcome, ended_at }] }.
+  ended: (since) => client.get('/api/hazards/ended/', { ...BACKGROUND, params: { since } }).then((r) => r.data),
 };

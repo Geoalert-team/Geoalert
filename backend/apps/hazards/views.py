@@ -6,8 +6,10 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework import status
 from django.contrib.gis.geos import Polygon
 from django.db import DatabaseError, transaction
-from django.db.models import Count, Q
+from datetime import timedelta
+from django.db.models import Count, Max, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.notifications.models import Notification
 from apps.accounts.models import User
@@ -16,6 +18,8 @@ from apps.history.flood_landslide import close_fields as event_close_fields
 from apps.history.models import HistoricalRecord
 
 from apps.hazards.geometry import main_barangay, overlapping_puroks
+from apps.push.outbox import queue_push
+from apps.push.payloads import alert_payload, clear_payload
 from apps.reports.decide import zone_puroks
 from apps.hazards.models import HazardType, HazardZone, HazardAlert
 from apps.hazards.serializers import (
@@ -143,6 +147,8 @@ class HazardZoneListView(APIView):
             .select_related('hazard_type', 'barangay', 'approved_by')
             # Its reports: the pins at their puroks, and when it started
             .prefetch_related('incidentreport_set__puroks')
+            # When residents were last alerted, without a query per zone
+            .annotate(latest_alert_at=Max('hazardalert__created_at'))
         )
 
         barangay = request.query_params.get('barangay')
@@ -168,6 +174,58 @@ class HazardZoneListView(APIView):
         if request.GET:
             return map_version.tag(Response(build()), etag)
         return map_version.tag(Response(map_version.cached_body(etag, build)), etag)
+
+
+class HazardZoneEndedView(APIView):
+    """
+    GET /api/hazards/ended/?since=<ISO>
+    Public. Hazards residents were alerted to that have since ended, so the
+    bell can play an all-clear: resolved (or archived) zones by resolved_at,
+    withdrawn ones by retracted_at. Looks back at most 48 hours (the default).
+    A zone never alerted was never public, so it is left out. No reasons.
+    """
+    permission_classes = [AllowAny]
+    LOOKBACK = timedelta(hours=48)
+
+    def get(self, request):
+        floor = timezone.now() - self.LOOKBACK
+        try:
+            since = parse_datetime(request.query_params.get('since') or '')
+        except (ValueError, TypeError):
+            # Well formed but not a real time (month 13): the default look-back
+            since = None
+        if since is not None and timezone.is_naive(since):
+            since = timezone.make_aware(since)
+        if since is None or since < floor:
+            since = floor
+
+        zones = (
+            HazardZone.objects
+            .filter(hazardalert__isnull=False)
+            .filter(
+                Q(status__in=['Resolved', 'Archived'], resolved_at__gte=since)
+                | Q(status='Retracted', retracted_at__gte=since)
+            )
+            .select_related('hazard_type', 'barangay')
+            .distinct()
+        )
+        results = []
+        for zone in zones:
+            withdrawn = zone.status == 'Retracted'
+            ended = zone.retracted_at if withdrawn else zone.resolved_at
+            barangays = sorted(affected_barangays(zone), key=lambda b: b.id)
+            results.append({
+                'id': str(zone.id),
+                'type': type_name(zone),
+                'hazard_type_id': zone.hazard_type_id,
+                'severity': zone.severity,
+                'barangay_ids': [b.id for b in barangays],
+                'barangay_names': [b.name for b in barangays],
+                'outcome': 'withdrawn' if withdrawn else 'resolved',
+                'ended_at': ended.isoformat(),
+            })
+        results.sort(key=lambda r: r['ended_at'])
+        return Response({'results': results})
 
 
 class HazardZoneDetailView(APIView):
@@ -352,13 +410,21 @@ class HazardZoneDetailView(APIView):
             added = [b for b in after if b.id not in before]
             # Barangays the zone now reaches never got the original alert
             if added:
-                notify(
+                told = list(
                     User.objects
                     .filter(is_active=True, assigned_barangay__in=added)
-                    .exclude(id=request.user.id),
+                    .exclude(id=request.user.id)
+                )
+                notify(
+                    told,
                     f'{type_name(zone)} alert ({zone.severity}) now covers {where_text(added)}: '
                     f'{by_whom(request.user)} enlarged the hazard zone. Tap to see it and what to do.',
                     zone,
+                    alarm=zone.severity,
+                )
+                queue_push(
+                    'alert', alert_payload(zone, added),
+                    zone=zone, staff_users=told, barangays=added, hazard_type=zone.hazard_type,
                 )
             log_event(
                 request, 'RESHAPE_HAZARD', 'hazard_zone', zone.id,
@@ -489,7 +555,8 @@ class HazardZoneRetractView(APIView):
             )
 
         type_name = zone.hazard_type.name if zone.hazard_type else 'Hazard'
-        where = ', '.join(b.name for b in affected_barangays(zone)) or 'Talisay City'
+        affected = affected_barangays(zone)
+        where = ', '.join(b.name for b in affected) or 'Talisay City'
 
         # Exactly the accounts the original alert reached — not everyone who
         # could be notified today, which may be a different set by now.
@@ -517,12 +584,21 @@ class HazardZoneRetractView(APIView):
                     hazard_alert=None,
                     hazard_zone=zone,
                     recipient=u,
+                    alarm=Notification.CLEAR,
                     content=f'WITHDRAWN: the {type_name} alert for {where} was '
                             f'published in error and has been withdrawn by {by_whom(request.user)}. '
                             f'Reason: {reason}',
                 )
                 for u in recipients
             ])
+            # Only a zone that was live had been announced; one still waiting
+            # for approval never reached anyone, so there is nothing to clear.
+            # The reason stays out of the push: it is on the record, not on a lock screen.
+            if not was_awaiting:
+                queue_push(
+                    'clear', clear_payload(zone, affected, 'withdrawn', ''),
+                    zone=zone, staff_users=recipients, barangays=affected, hazard_type=zone.hazard_type,
+                )
 
             # An Extreme alert stopped before it went out: nobody else was
             # told about it, but the officer who published it should know.

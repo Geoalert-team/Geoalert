@@ -118,6 +118,9 @@ There are four staff roles. Residents use the public pages without an account.
 | Reports from barangays and the BFP | [reports/](../backend/apps/reports/): `IncidentReport` table, filing ([views.py](../backend/apps/reports/views.py), [fire_report.py](../backend/apps/reports/fire_report.py)) and the BFP's or DRRMO's decision ([decide.py](../backend/apps/reports/decide.py), [decide_views.py](../backend/apps/reports/decide_views.py)) |
 | Alerts | [hazards/alerts.py](../backend/apps/hazards/alerts.py): recipients, sending, the second-officer approval, reminders; the timed jobs in [release_pending_alerts.py](../backend/apps/hazards/management/commands/release_pending_alerts.py) |
 | Notifications | [notifications/](../backend/apps/notifications/), API `/api/notifications/` |
+| Push alerts | [push/](../backend/apps/push/): the saved devices, the send-after-commit outbox with retries, the subscribe API `/api/push/`; `manage.py make_vapid_keys` makes the key pair |
+| Push on the website | [src/push/](../frontend/src/push/) (the setup row and the browser side, with [push-sw.js](../frontend/public/push-sw.js) and [manifest.json](../frontend/public/manifest.json)) |
+| Alarm sound | [src/alarm/](../frontend/src/alarm/): the siren for Extreme and the short alarm for Moderate, played by both bells |
 | Screens | the bells ([NotificationBell.jsx](../frontend/src/components/Navbar/NotificationBell.jsx), [ResidentAlertBell.jsx](../frontend/src/components/Navbar/ResidentAlertBell.jsx)), waiting alerts ([AwaitingApprovalCard.jsx](../frontend/src/components/Resolve/AwaitingApprovalCard.jsx)), closing a hazard ([components/Resolve/](../frontend/src/components/Resolve/)) |
 
 ### F3 Interactive GIS Mapping

@@ -13,7 +13,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from apps.hazards.models import HazardZone
+from apps.hazards.models import HazardAlert, HazardZone
 from apps.hazards.serializers import HazardZoneGeoSerializer
 from apps.history.models import HistoricalRecord
 from apps.notifications.models import Notification
@@ -66,6 +66,27 @@ class FireDecideViewTests(FireSetupMixin, TestCase):
         self.assertEqual((zone.hazard_type, zone.severity, zone.status), (self.flood, 'Orange', 'Active'))
         report.refresh_from_db()
         self.assertEqual((report.status, report.hazard_zone_id), ('Validated', zone.id))
+
+    def test_attach_raising_low_to_moderate_sends_an_alert(self):
+        for i in range(3):
+            past = HistoricalRecord.objects.create(barangay=self.home, hazard_type=self.flood, severity_level='Green',
+                                                   occurred_at=timezone.now() - timedelta(days=40 * (i + 1)))
+            past.puroks.add(self.near)
+        zone = self.zone(self.near, hazard_type=self.flood, severity='Green')
+        report = self.report(self.near, hazard=self.flood)
+        before = set(Notification.objects.values_list('id', flat=True))
+        response = self.decide(report, {'action': 'attach', 'zone': str(zone.id)})
+        self.assertEqual(response.status_code, 200)
+        zone.refresh_from_db()
+        self.assertEqual(zone.severity, 'Orange')
+        alerts = HazardAlert.objects.filter(hazard_zone=zone)
+        self.assertEqual(alerts.count(), 1)
+        self.assertEqual(alerts.first().severity, 'Orange')
+        fresh = Notification.objects.filter(hazard_alert__hazard_zone=zone).exclude(id__in=before)
+        self.assertTrue(fresh.exists())
+        for note in fresh:
+            self.assertIn('Raised to Moderate.', note.content)
+            self.assertEqual(note.alarm, 'Orange')
 
     def test_attach_to_a_held_fire_alerts_no_one_until_it_is_approved(self):
         held = self.zone(self.near, severity='Red', status='Awaiting_Approval')

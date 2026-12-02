@@ -1,0 +1,294 @@
+import React, { useEffect, useRef, useState } from "react";
+import { pushApi } from "../api/pushApi";
+import { barangaysApi } from "../api/barangaysApi";
+import { hazardsApi } from "../api/hazardsApi";
+import { useAlarm } from "../alarm/AlarmContext";
+import { readPicks, readPushAudience, writePicks } from "../alarm/memory";
+import { matchesPicks } from "../alarm/ringRules";
+import { alertKey } from "../utils/hazardAlerts";
+import {
+  currentSubscription, pushSupport, sendTestPush, turnOffPush, turnOnPush,
+} from "./pushClient";
+import "./PushSetup.css";
+
+/**
+ * "Alerts on this phone": Web Push setup, under the alarm sound row in both
+ * bells. Residents choose barangays and hazards; staff just turn it on and
+ * get the same alerts as their bell. Renders nothing while the server has push
+ * switched off.
+ *
+ * For residents, `alerts` are the alerts the bell shows now: after the picks
+ * change, the ones the new picks now cover are marked as rung (their keys come
+ * from `alertKey`) so they don't sound right after saving. Staff pass nothing.
+ */
+const DENIED_TEXT = "Notifications are blocked for this site. Allow them in your browser's site settings, then try again.";
+
+const asList = (data) => (Array.isArray(data) ? data : data?.results || []);
+
+function blockedNow() {
+  try {
+    return typeof Notification !== "undefined" && Notification.permission === "denied";
+  } catch {
+    return false;
+  }
+}
+
+function Guide({ support }) {
+  if (support === "ios-needs-install") {
+    return (
+      <ol className="push-steps">
+        <li>1. Tap Share</li>
+        <li>2. Tap Add to Home Screen</li>
+        <li>3. Open GeoAlert from the new icon and tap Turn on alerts</li>
+      </ol>
+    );
+  }
+  if (support === "in-app-browser") return <p className="push-note">Open this page in Chrome to get alerts.</p>;
+  return <p className="push-note">This browser can't receive alerts when GeoAlert is closed.</p>;
+}
+
+export default function PushSetup({ audience, alerts = [] }) {
+  const resident = audience === "resident";
+  const panelAudience = resident ? "resident" : "staff";
+  const { seed } = useAlarm();
+  const [enabled, setEnabled] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [support, setSupport] = useState(() => pushSupport());
+  const [on, setOn] = useState(false);
+  const [denied, setDenied] = useState(blockedNow);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [barangays, setBarangays] = useState([]);
+  const [types, setTypes] = useState([]);
+  const [pickedBarangays, setPickedBarangays] = useState(() => readPicks()?.barangayIds || []);
+  const [allCity, setAllCity] = useState(() => Boolean(readPicks()?.allCity));
+  // Empty means every hazard type, so the boxes start all ticked
+  const [storedTypes] = useState(() => readPicks()?.hazardTypeIds || []);
+  const [pickedTypes, setPickedTypes] = useState(null);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    pushApi.key()
+      .then((data) => { if (!cancelled) setEnabled(Boolean(data?.enabled)); })
+      .catch(() => { if (!cancelled) setEnabled(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || support !== "supported") return undefined;
+    let cancelled = false;
+    Promise.resolve(currentSubscription())
+      .then((sub) => {
+        if (cancelled) return;
+        // Only this panel's own subscription is "On": a resident's made before
+        // signing in isn't the officer's (Turn on links it to the account).
+        // An unknown maker counts as this panel's.
+        const maker = readPushAudience();
+        setOn(Boolean(sub) && (maker === null || maker === panelAudience));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [enabled, support, panelAudience]);
+
+  useEffect(() => {
+    if (!enabled || !open || !resident) return undefined;
+    let cancelled = false;
+    barangaysApi.list()
+      .then((geo) => {
+        if (cancelled) return;
+        setBarangays((geo?.features || [])
+          .map((f) => ({ id: f.id ?? f.properties?.id, name: f.properties?.name }))
+          .filter((b) => b.id != null && b.name)
+          .sort((a, b) => a.name.localeCompare(b.name)));
+      })
+      .catch(() => {});
+    hazardsApi.types()
+      .then((data) => { if (!cancelled) setTypes(asList(data)); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [enabled, open, resident]);
+
+  if (!enabled) return null;
+
+  const allTypeIds = types.map((t) => t.id);
+  const ticked = pickedTypes || (storedTypes.length ? storedTypes : allTypeIds);
+  const typeChoice = () => (ticked.length >= allTypeIds.length ? [] : ticked);
+  const ready = !resident || ((pickedBarangays.length > 0 || allCity) && ticked.length > 0);
+
+  const toggle = (list, setList, id) => setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+
+  function currentPicks() {
+    return { barangayIds: pickedBarangays, allCity, hazardTypeIds: typeChoice() };
+  }
+
+  function keepPicks() {
+    const before = readPicks();
+    const picks = currentPicks();
+    writePicks(picks);
+    // What the new picks now cover must not ring just because the picks changed
+    seed(alerts.filter((a) => matchesPicks(a, picks) && !matchesPicks(a, before)).map(alertKey));
+    return picks;
+  }
+
+  async function turnOn() {
+    setBusy(true);
+    setMessage("");
+    const picks = resident ? keepPicks() : null;
+    const result = await turnOnPush(picks);
+    if (!alive.current) return;
+    setBusy(false);
+    if (result.ok) {
+      setOn(true);
+      setDenied(false);
+      setMessage(resident ? "Alerts are on for this phone." : "Alerts are on for this device.");
+    } else if (result.reason === "denied") {
+      setDenied(true);
+    } else if (result.reason === "unsupported") {
+      setSupport("unsupported");
+    } else if (result.reason === "disabled") {
+      setMessage("Alerts on this phone aren't available right now.");
+    } else {
+      setMessage("Couldn't turn on alerts. Please try again.");
+    }
+  }
+
+  async function save() {
+    setBusy(true);
+    setMessage("");
+    const picks = keepPicks();
+    const result = await turnOnPush(picks);
+    if (!alive.current) return;
+    setBusy(false);
+    setMessage(result.ok ? "Saved." : "Saved here, but couldn't update this phone's alerts. Please try again.");
+  }
+
+  // No push here (iPhone outside the Home Screen, an in-app browser, blocked
+  // notifications): the picks still choose what the alarm rings for in the page
+  function savePicksOnly() {
+    keepPicks();
+    setMessage("Saved. The alarm on this page now follows these choices.");
+  }
+
+  async function turnOff() {
+    setBusy(true);
+    setMessage("");
+    await turnOffPush();
+    if (!alive.current) return;
+    setBusy(false);
+    setOn(false);
+    setMessage("Alerts are off.");
+  }
+
+  async function sendTest() {
+    setBusy(true);
+    setMessage("");
+    try {
+      await sendTestPush(20);
+      if (alive.current) setMessage("Sent. Close the browser now: the test arrives in about 20 seconds.");
+    } catch {
+      if (alive.current) setMessage("Couldn't send the test alert. Please try again.");
+    }
+    if (alive.current) setBusy(false);
+  }
+
+  const noun = resident ? "this phone" : "this device";
+
+  return (
+    <div className="push-setup">
+      <div className="alarm-sound-row push-row">
+        <span>
+          <span aria-hidden="true">📱</span> Alerts on {noun}
+          {on && <span className="push-state"> · On</span>}
+        </span>
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          {open ? "Back" : resident ? "Set up" : "Turn on"}
+        </button>
+      </div>
+
+      {open && (
+        <div className="push-view">
+          {resident && (
+            <>
+              <fieldset className="push-group">
+                <legend>Barangays</legend>
+                <div className="push-list">
+                  {barangays.map((b) => (
+                    <label key={b.id} className="push-check">
+                      <input
+                        type="checkbox"
+                        checked={pickedBarangays.includes(b.id)}
+                        onChange={() => toggle(pickedBarangays, setPickedBarangays, b.id)}
+                      />
+                      {b.name}
+                    </label>
+                  ))}
+                </div>
+                <label className="push-check">
+                  <input type="checkbox" checked={allCity} onChange={() => setAllCity((v) => !v)} />
+                  All of Talisay City
+                </label>
+              </fieldset>
+              <fieldset className="push-group">
+                <legend>Hazards</legend>
+                <div className="push-list push-types">
+                  {types.map((t) => (
+                    <label key={t.id} className="push-check">
+                      <input
+                        type="checkbox"
+                        checked={ticked.includes(t.id)}
+                        onChange={() => setPickedTypes(
+                          ticked.includes(t.id) ? ticked.filter((x) => x !== t.id) : [...ticked, t.id],
+                        )}
+                      />
+                      {t.name}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </>
+          )}
+          {!resident && <p className="push-note">You'll get the same alerts as your bell.</p>}
+
+          {denied ? (
+            <p className="push-note push-warn">{DENIED_TEXT}</p>
+          ) : support !== "supported" ? (
+            <Guide support={support} />
+          ) : (
+            <div className="push-actions">
+              {on ? (
+                <>
+                  {resident && (
+                    <button type="button" className="push-primary" disabled={busy || !ready} onClick={save}>Save</button>
+                  )}
+                  <button type="button" disabled={busy} onClick={turnOff}>Turn off</button>
+                  <button type="button" className="push-link" disabled={busy} onClick={sendTest}>Send a test alert</button>
+                </>
+              ) : (
+                <button type="button" className="push-primary" disabled={busy || !ready} onClick={turnOn}>
+                  {resident ? "Turn on alerts" : "Turn on"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {resident && (denied || support !== "supported") && (
+            <div className="push-actions">
+              <button type="button" className="push-primary" disabled={!ready} onClick={savePicksOnly}>Save</button>
+            </div>
+          )}
+
+          {resident && support === "supported" && !denied && (
+            <p className="push-tip">Louder sound on Android: Settings &gt; Notifications &gt; Chrome &gt; GeoAlert</p>
+          )}
+          <p className="push-message" role="status">{message}</p>
+        </div>
+      )}
+    </div>
+  );
+}

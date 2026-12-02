@@ -1,6 +1,7 @@
 from django.urls import path
 from apps.hazards.views import (
     HazardZoneListView,
+    HazardZoneEndedView,
     HazardZoneDetailView,
     HazardZoneResolvedListView,
     HazardZoneRetractView,
@@ -16,7 +17,8 @@ from apps.hazards.fire_close_views import FireCloseView
 
 urlpatterns = [
     path('',                  HazardZoneListView.as_view(),         name='hazard-list'),
-    path('awaiting/',         HazardZoneAwaitingListView.as_view(), name='hazard-awaiting'),
+    path('ended/',            HazardZoneEndedView.as_view(),        name='hazard-ended'),
+    path('awaiting/',        HazardZoneAwaitingListView.as_view(), name='hazard-awaiting'),
     path('<uuid:pk>/approve/', HazardZoneApproveView.as_view(),      name='hazard-approve'),
     path('<uuid:pk>/raise/refuse/', HazardZoneRefuseRaiseView.as_view(), name='hazard-raise-refuse'),
     path('<uuid:pk>/receipts/', HazardZoneReceiptsView.as_view(),     name='hazard-receipts'),

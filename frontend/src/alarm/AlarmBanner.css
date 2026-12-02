@@ -1,0 +1,97 @@
+/* =========================================================
+   Alarm banner (AlarmBanner.jsx), fixed to the top of every page while
+   the alarm rings or a ring is held, and the alarm sound row the bell
+   panels show (AlarmSoundRow.jsx).
+   Prefix: alarm-
+   ========================================================= */
+
+.alarm-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1200; /* above the navbar (1100) and Leaflet's controls */
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: #b42318;
+  color: #fff;
+  box-shadow: 0 8px 24px -8px rgba(15, 23, 42, .45);
+  font-family: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  font-size: .95rem;
+  animation: alarm-drop .18s ease;
+}
+@keyframes alarm-drop { from { transform: translateY(-100%); } }
+
+.alarm-banner--clear { background: #16693a; }
+.alarm-banner--pending { background: #fdf3dc; color: #5c3d00; border-bottom: 2px solid #e0a106; }
+.alarm-banner--pending.alarm-banner--clear { background: #e6f5ec; color: #16693a; border-bottom-color: #16693a; }
+
+.alarm-banner-list { flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.alarm-banner-item { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.alarm-banner-icon { flex-shrink: 0; font-weight: 800; }
+.alarm-banner-text { flex: 1; min-width: 0; line-height: 1.35; }
+.alarm-banner-text strong { font-weight: 800; }
+
+.alarm-banner-view,
+.alarm-banner-btn,
+.alarm-banner-close {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: .85rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.alarm-banner-btn { background: #fff; color: #b42318; border-color: #fff; }
+.alarm-banner--clear .alarm-banner-btn { color: #16693a; }
+.alarm-banner--pending .alarm-banner-btn { background: #8a5a00; color: #fff; border-color: #8a5a00; }
+.alarm-banner--pending.alarm-banner--clear .alarm-banner-btn { background: #16693a; border-color: #16693a; }
+.alarm-banner-close { padding: 4px 10px; border-color: transparent; font-size: 1.1rem; line-height: 1; }
+.alarm-banner-view:hover, .alarm-banner-close:hover { background: rgba(255, 255, 255, .15); }
+.alarm-banner--pending .alarm-banner-close:hover { background: rgba(138, 90, 0, .12); }
+.alarm-banner a:focus-visible,
+.alarm-banner button:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+
+/* The alarm sound row at the top of a bell panel */
+.alarm-sound-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 18px;
+  border-bottom: 1px solid #e3e8ef;
+  color: #43516a;
+  font-size: .86rem;
+}
+.alarm-sound-row-state { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.alarm-sound-row button {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #e7effa;
+  color: #1d4f91;
+  font-family: inherit;
+  font-size: .82rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.alarm-sound-row button:hover { background: #d7e4f6; }
+.alarm-sound-row button:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(42, 66, 104, .25); }
+
+@media (max-width: 560px) {
+  .alarm-banner { padding: 8px 10px; gap: 8px; font-size: .88rem; }
+  .alarm-sound-row { padding: 10px 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alarm-banner { animation: none; }
+}

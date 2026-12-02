@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from apps.notifications.models import Notification
+from apps.notifications.models import Notification, alarm_key
 
 
 class NotificationSerializer(serializers.ModelSerializer):
@@ -9,10 +9,11 @@ class NotificationSerializer(serializers.ModelSerializer):
     # to make a second request per notification.
     hazard   = serializers.SerializerMethodField()
     link     = serializers.SerializerMethodField()
+    alarm    = serializers.SerializerMethodField()
 
     class Meta:
         model  = Notification
-        fields = ['id', 'hazard_alert', 'hazard', 'category', 'link',
+        fields = ['id', 'hazard_alert', 'hazard', 'category', 'link', 'alarm',
                   'content', 'is_read', 'sent_at', 'read_at']
 
     def get_hazard(self, obj):
@@ -29,6 +30,20 @@ class NotificationSerializer(serializers.ModelSerializer):
             'barangay': zone.barangay.name if zone and zone.barangay else None,
             # Lets the bell grey out alerts whose hazard has since been resolved
             'status':   zone.status if zone else None,
+        }
+
+    def get_alarm(self, obj):
+        """The sound this notice plays, or None for a silent one."""
+        zone = obj.hazard_alert.hazard_zone if obj.hazard_alert else obj.hazard_zone
+        if not obj.alarm or zone is None:
+            return None
+        return {
+            'sound':  obj.alarm,
+            'key':    alarm_key(zone.id, obj.alarm),
+            'type':   zone.hazard_type.name if zone.hazard_type else None,
+            # False once the hazard has ended or been withdrawn, so an unread
+            # alert for it doesn't ring later (its all clear still does)
+            'active': zone.status == 'Active',
         }
 
     def get_link(self, obj):

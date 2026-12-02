@@ -1,0 +1,59 @@
+/* =========================================================
+   Push setup (PushSetup.jsx), under the alarm sound row in both bells.
+   Reuses .alarm-sound-row for the first line.
+   Prefix: push-
+   ========================================================= */
+
+.push-state { font-weight: 700; color: #16693a; }
+
+.push-view {
+  padding: 10px 18px 12px;
+  border-bottom: 1px solid #e3e8ef;
+  color: #43516a;
+  font-size: .86rem;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.push-group { margin: 0 0 10px; padding: 0; border: 0; min-width: 0; }
+.push-group legend { padding: 0; margin-bottom: 4px; font-weight: 700; color: #1b2a41; }
+.push-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 2px 8px;
+  max-height: 150px;
+  overflow-y: auto;
+  margin-bottom: 4px;
+}
+.push-types { max-height: none; }
+.push-check { display: flex; align-items: center; gap: 6px; min-height: 30px; cursor: pointer; }
+.push-check input { width: 18px; height: 18px; flex-shrink: 0; }
+
+.push-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.push-actions button,
+.push-view button {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #e7effa;
+  color: #1d4f91;
+  font-family: inherit;
+  font-size: .85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.push-view .push-primary { background: #1d4f91; color: #fff; }
+.push-view .push-link { background: transparent; text-decoration: underline; }
+.push-view button:disabled { opacity: .5; cursor: not-allowed; }
+.push-view button:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(42, 66, 104, .25); }
+
+.push-steps { margin: 4px 0 0; padding: 0; list-style: none; line-height: 1.6; }
+.push-note { margin: 4px 0 0; line-height: 1.45; }
+.push-warn { color: #8a3b00; }
+.push-tip { margin: 8px 0 0; font-size: .8rem; color: #5d6b82; }
+.push-message { margin: 6px 0 0; min-height: 1em; line-height: 1.4; }
+.push-message:empty { display: none; }
+
+@media (max-width: 560px) {
+  .push-view { padding: 10px 14px 12px; }
+}

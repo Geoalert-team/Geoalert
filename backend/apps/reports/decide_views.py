@@ -16,12 +16,14 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.hazards.alerts import (
-    affected_barangays, alert_recipients, approval_due_at, approvers_for, issue_alert,
+    affected_barangays, alert_recipients, approval_due_at, approvers_for, issue_alert, SEVERITY_LABEL,
     needs_second_approval, notify, request_raise, type_name, where_text,
 )
 from apps.hazards.models import HazardZone
 from apps.hazards.serializers import HazardZoneSerializer
 from apps.history import fire_purok
+from apps.push.outbox import queue_push
+from apps.push.payloads import alert_payload
 from apps.history.purok_levels import RANK, highest, purok_levels, thresholds
 from apps.reports.decide import decision_error, fire_geometry, fire_level, is_nearby, report_pins
 from apps.reports.models import IncidentReport
@@ -216,10 +218,12 @@ class IncidentReportDecideView(APIView):
 
         user = request.user
         before = {b.id for b in affected_barangays(zone)}
-        zone.geometry = fire_geometry(pins).union(zone.geometry)
-        if zone.geometry.geom_type != 'MultiPolygon':
+        merged = fire_geometry(pins).union(zone.geometry)
+        if merged.geom_type != 'MultiPolygon':
+            # A report on the zone's own spot unions to one Polygon
             from django.contrib.gis.geos import MultiPolygon
-            zone.geometry = MultiPolygon(zone.geometry, srid=4326)
+            merged = MultiPolygon(merged, srid=4326)
+        zone.geometry = merged
         zone.save(update_fields=['geometry'])
         _link(report, zone, user, note)
 
@@ -227,11 +231,17 @@ class IncidentReportDecideView(APIView):
         # A hazard still waiting for a second officer alerts nobody yet: when
         # it goes out, issue_alert reaches the added barangays with the rest
         if added and zone.status == 'Active':
+            told = list(User.objects.filter(is_active=True, assigned_barangay__in=added).exclude(id=user.id))
             notify(
-                User.objects.filter(is_active=True, assigned_barangay__in=added).exclude(id=user.id),
+                told,
                 f'{type_name(zone)} alert ({zone.severity}) now covers {where_text(added)}: '
                 f'another report joined the {_noun(report)}. Tap to see it and what to do.',
                 zone,
+                alarm=zone.severity,
+            )
+            queue_push(
+                'alert', alert_payload(zone, added),
+                zone=zone, staff_users=told, barangays=added, hazard_type=zone.hazard_type,
             )
 
         report_level, _, _ = _level(report, _history(report)[1])
@@ -254,6 +264,8 @@ class IncidentReportDecideView(APIView):
             else:
                 zone.severity = report_level
                 zone.save()
+                if report_level == 'Orange':
+                    issue_alert(zone, user, suffix=f' Raised to {SEVERITY_LABEL[report_level]}.')
                 raised = f' Raised to {report_level}.'
 
         log_event(request, 'ATTACH_FIRE_REPORT', 'hazard_zone', zone.id,

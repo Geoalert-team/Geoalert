@@ -195,10 +195,10 @@ def type_name(zone):
     return zone.hazard_type.name if zone.hazard_type else 'Hazard'
 
 
-def notify(users, content, zone=None, category=Notification.HAZARD):
-    """A notice that is not the alert itself, filed in the bell under category."""
+def notify(users, content, zone=None, category=Notification.HAZARD, alarm=''):
+    """A notice that is not the alert itself, filed in the bell under category. alarm names the sound it plays."""
     Notification.objects.bulk_create([
-        Notification(hazard_alert=None, hazard_zone=zone, recipient=u, content=content, category=category)
+        Notification(hazard_alert=None, hazard_zone=zone, recipient=u, content=content, category=category, alarm=alarm)
         for u in users
     ])
 
@@ -244,6 +244,7 @@ def issue_alert(zone, issued_by, manual_ids=None, suffix=''):
         Notification(
             hazard_alert=alert,
             recipient=u,
+            alarm=zone.severity,
             # Carries the hazard type, severity and every affected barangay.
             # The serializer adds the link through to the zone and its
             # safety guidance.
@@ -252,6 +253,14 @@ def issue_alert(zone, issued_by, manual_ids=None, suffix=''):
         )
         for u in recipients
     ])
+    # The same people and barangays the bell notices above went to. The row is
+    # written here, in this transaction; it is sent once the transaction commits.
+    from apps.push.outbox import queue_push
+    from apps.push.payloads import alert_payload
+    queue_push(
+        'alert', alert_payload(zone, barangays, raised='Raised' in suffix),
+        zone=zone, alert=alert, staff_users=recipients, barangays=barangays, hazard_type=zone.hazard_type,
+    )
     return alert, barangays, recipients
 
 
@@ -429,7 +438,8 @@ def all_clear(zone, resolved_by, summary=''):
         .exclude(id=getattr(resolved_by, 'id', None))
         .distinct()
     )
-    where = where_text(affected_barangays(zone))
+    affected = affected_barangays(zone)
+    where = where_text(affected)
     note = f' {summary.strip()}' if summary and summary.strip() else ''
     users = list(recipients)
     by = 'the BFP' if is_bfp(resolved_by) else 'DRRMO'
@@ -437,6 +447,13 @@ def all_clear(zone, resolved_by, summary=''):
         users,
         f'ALL CLEAR: the {type_name(zone)} alert for {where} has been resolved by {by}.{note}',
         zone,
+        alarm=Notification.CLEAR,
+    )
+    from apps.push.outbox import queue_push
+    from apps.push.payloads import clear_payload
+    queue_push(
+        'clear', clear_payload(zone, affected, 'resolved', by),
+        zone=zone, staff_users=users, barangays=affected, hazard_type=zone.hazard_type,
     )
     return users, where
 
@@ -513,6 +530,14 @@ def release_overdue_quietly():
                 return 0
         except Exception:
             logger.warning('Cache unavailable; checking for overdue alerts without a limit')
+        # Push messages that never went out are retried from here, since the
+        # free plan has no worker. It runs first and alone in its try, so its
+        # failure never stops the jobs below and theirs never stops it.
+        try:
+            from apps.push.outbox import retry_unsent_pushes
+            retry_unsent_pushes()
+        except Exception:
+            logger.exception('Retrying unsent push messages failed')
         released = release_overdue_approvals()
         remind_unread_extreme()
         nudge_stale_zones()

@@ -21,8 +21,12 @@ export function activeAlerts(featureCollection) {
       id: p.id,
       type: p.hazard_type_name || 'Hazard',
       severity: p.severity,
-      barangays: [p.barangay_name].filter(Boolean),
+      // barangay_names/ids/hazard_type_id/alerted_at come from newer servers
+      barangays: p.barangay_names?.length ? p.barangay_names : [p.barangay_name].filter(Boolean),
+      barangayIds: p.barangay_ids || [],
+      hazardTypeId: p.hazard_type_id ?? null,
       activatedAt: p.activated_at || null,
+      alertedAt: p.alerted_at || null,
     }))
     .sort((a, b) => rank(a.severity) - rank(b.severity)
       || new Date(b.activatedAt || 0) - new Date(a.activatedAt || 0));

@@ -1,5 +1,5 @@
-import React from 'react';
-import useFontsReady from './useFontsReady';
+import React from "react";
+import useFontsReady from "./useFontsReady";
 
 /**
  * Wraps a chart in a fixed-height box and carries the table fallback.
@@ -21,8 +21,8 @@ import useFontsReady from './useFontsReady';
 export default function ChartFrame({
   height = 260,
   rows = [],
-  valueHead = 'Events',
-  empty = 'No data for this filter.',
+  valueHead = "Events",
+  empty = "No data for this filter.",
   table = true,
   children,
 }) {
@@ -35,34 +35,37 @@ export default function ChartFrame({
   return (
     <>
       {/* Remounted once web fonts load, so axis text redraws in the page font */}
-      <div key={fontsReady ? 'fonts' : 'fallback'} style={{ height, position: 'relative' }}>{children}</div>
+      <div
+        key={fontsReady ? "fonts" : "fallback"}
+        style={{ height, position: "relative" }}>
+        {children}
+      </div>
 
       {table && (
         <details style={{ marginTop: 12 }}>
           <summary
             style={{
-              cursor: 'pointer',
-              fontSize: '.84rem',
-              color: 'var(--db-soft)',
+              cursor: "pointer",
+              fontSize: ".84rem",
+              color: "var(--db-soft)",
               fontWeight: 600,
-            }}
-          >
+            }}>
             Show the figures
           </summary>
           <table className="db-table" style={{ marginTop: 8 }}>
             <thead>
               <tr>
                 <th>Label</th>
-                <th style={{ textAlign: 'right' }}>{valueHead}</th>
+                <th style={{ textAlign: "right" }}>{valueHead}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.label}>
                   <td>{r.label}</td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td style={{ textAlign: "right" }}>
                     {r.value === null || r.value === undefined
-                      ? '—'
+                      ? "—"
                       : Number(r.value).toLocaleString()}
                   </td>
                 </tr>

@@ -206,6 +206,29 @@ unused. Outside the repository, tidy these up yourself:
 - **GitHub > Actions:** once the removal is pushed to `main`, the "Rain
   forecast" workflow stops running; disable it there if it is still listed.
 
+## Push alerts
+
+Phones and browsers can get an alert while the site is closed, through free Web
+Push. It stays off (the setup row on the site hides itself) until both keys below
+are set on Render.
+
+1. From `backend`, run `python manage.py make_vapid_keys`. It prints
+   `VAPID_PUBLIC_KEY=...` and `VAPID_PRIVATE_KEY=...`. Don't save the output to a
+   file in the repository or paste it into a chat.
+2. On Render > Environment, add `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`.
+3. Optionally add `VAPID_SUBJECT`, a `mailto:` or an `https://` address. Without
+   it the subject falls back to `FRONTEND_URL`, which must then be the https site
+   address.
+
+Notes:
+
+- **Never set `PUSH_SEND_INLINE` on Render.** It is for tests only; set, the alert
+  request would wait while pushes send.
+- **Migrate first.** Apply `push` 0001 and `notifications` 0004 to the shared
+  database before pushing the code to `main`, because Render deploys from `main`.
+- **No new job is needed.** Failed pushes are retried from the every-minute
+  `/api/hazards/` ping in step 5.
+
 ## 6. Check that it works
 
 Three things can only be proven on the live site:

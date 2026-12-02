@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useNotifications } from "../../hooks/useNotifications";
+import { useAuth } from "../../context/AuthContext";
+import { useAlarm } from "../../alarm/AlarmContext";
+import AlarmSoundRow from "../../alarm/AlarmSoundRow";
+import { hasRung } from "../../alarm/memory";
+import { staffRingEvents } from "../../alarm/ringRules";
+import PushSetup from "../../push/PushSetup";
 import { hazardIconPath, severityInfo } from "../Map/hazardInfo";
 import { timeAgo } from "../../utils/timeAgo";
 import "./css/NotificationBell.css";
@@ -104,7 +110,31 @@ export default function NotificationBell() {
   const ref = useRef(null);
   const lastUnread = useRef(null);
   const navigate = useNavigate();
-  const { notifications, unreadCount, markRead, markAllRead } = useNotifications({ enabled: true });
+  const { notifications, unreadCount, ready, markRead, markAllRead } = useNotifications({ enabled: true });
+  const alarm = useAlarm();
+  const me = useAuth()?.user;
+  // Each account gets its own first load, so one signing in later in the same page session does too
+  const audience = me?.id != null ? `staff:${me.id}` : "staff";
+  const alarmRef = useRef(alarm);
+  alarmRef.current = alarm;
+
+  // Unread hazard alerts that carry a sound ring once; what is already unread
+  // when sound is turned on does not (the sound row marks those as rung)
+  useEffect(() => {
+    if (!ready) return;
+    const a = alarmRef.current;
+    const first = a.firstLoad(audience);
+    const events = staffRingEvents(notifications, { now: Date.now(), hasRung, firstLoad: first });
+    a.offer(events);
+    if (first) {
+      // Older unread alerts keep their badge but never ring on a later poll
+      const offered = new Set(events.map((e) => e.key));
+      a.seed(notifications.filter((n) => n.alarm && !n.is_read && !offered.has(n.alarm.key)).map((n) => n.alarm.key));
+    }
+    a.loaded(audience);
+  }, [notifications, ready, audience]);
+
+  const unreadAlarmKeys = notifications.filter((n) => n.alarm && !n.is_read).map((n) => n.alarm.key);
 
   // Close on outside click or Escape
   useEffect(() => {
@@ -162,7 +192,12 @@ export default function NotificationBell() {
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          if (!open) alarm.seenNow();
+          setOpen((o) => !o);
+        }}
+        onPointerDown={alarm.seenNow}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") alarm.seenNow(); }}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">{ICONS.bell}</svg>
         {unreadCount > 0 && <span className="pn-bell-badge">{unreadCount > 99 ? "99+" : unreadCount}</span>}
@@ -182,6 +217,9 @@ export default function NotificationBell() {
               </button>
             )}
           </div>
+
+          <AlarmSoundRow currentKeys={unreadAlarmKeys} />
+          <PushSetup audience="staff" />
 
           <div className="nb-tabs" role="tablist">
             {[["all", "All"], ["unread", "Unread"]].map(([key, label]) => (
