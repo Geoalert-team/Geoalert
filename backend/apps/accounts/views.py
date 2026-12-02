@@ -48,8 +48,21 @@ cache = SecurityCacheProxy()
 # round, and the third round blocks it until a System Administrator unlocks
 # it (apps/accounts/lockout.py). A System Administrator sets how many and the
 # first lock's minutes from the configuration panel (utils/system_settings.py).
-from apps.accounts import lockout  # noqa: E402
+from apps.accounts import devices, lockout  # noqa: E402
 from apps.accounts.lockout import lock_minutes, max_failed_logins  # noqa: E402,F401
+
+
+def device_failure(request, user, device, what):
+    """
+    A wrong password, or a round of wrong 2FA codes, on a trusted device: it
+    counts on the device, not the account (devices.py). The round that
+    untrusts it is written as DEVICE_UNTRUSTED, which is what keeps it so.
+    """
+    if devices.record_failure(device):
+        log_event(request, devices.UNTRUSTED, 'trusted_device', device,
+                  f'{user.email}: {what} on a trusted device; it is no longer trusted', user=user)
+    else:
+        log_event(request, 'LOGIN_FAILED', 'app_user', user.id, f'{user.email}: {what} (trusted device)', user=user)
 
 
 def log_failure(request, user, outcome, what):
@@ -217,7 +230,11 @@ class LoginView(APIView):
         # A lock that has run out keeps its count, so the next round locks
         # for longer; a full round of new mistakes is still needed first
         # (lockout.step), and a day after the lock ran out it is forgotten.
-        if user.is_locked():
+        # A device this account has signed in on before skips the lock: the
+        # lock is for everyone else, so it can't keep the owner out
+        # (devices.py). Its own wrong passwords count on it instead.
+        device = devices.trusted(request, user)
+        if user.is_locked() and device is None:
             log_event(request, 'LOGIN_BLOCKED_LOCKED', 'app_user', user.id, user.email, user=user)
             return Response(lockout.refusal(user.locked_until), status=status.HTTP_423_LOCKED)
 
@@ -231,6 +248,9 @@ class LoginView(APIView):
             if invite.is_pending(user):
                 _spend_a_password_check(password)
             _count_ip_failure(request, email)
+            if device:
+                device_failure(request, user, device, 'wrong password')
+                return Response(INVALID, status=status.HTTP_401_UNAUTHORIZED)
             outcome = lockout.record_failure(user)
             log_failure(request, user, outcome, f'wrong password ({user.failed_login_count} in a row)')
             return Response(INVALID, status=status.HTTP_401_UNAUTHORIZED)
@@ -241,9 +261,14 @@ class LoginView(APIView):
         # wrong codes go on for ever, each new password check wiping the last.
         # `auth_user`, not the earlier `user`, since authenticate() may have
         # rehashed the password in the DB and `user` was loaded before that.
+        # On a trusted device only that device's count starts again: the
+        # account's count (and any lock on it) is about the other devices.
         if not auth_user.two_factor_enabled:
-            lockout.clear(auth_user)
-            auth_user.save(update_fields=['failed_login_count', 'locked_until'])
+            if device:
+                devices.clear_failures(device)
+            else:
+                lockout.clear(auth_user)
+                auth_user.save(update_fields=['failed_login_count', 'locked_until'])
 
         # If 2FA is on, stop here — don't start a logged-in session yet.
         # Stash which user passed the password step in this (still
@@ -260,11 +285,13 @@ class LoginView(APIView):
         start_session_clock(request)
         log_event(request, 'LOGIN_SUCCESS', 'app_user', auth_user.id, auth_user.email, user=auth_user)
 
-        return Response({
+        response = Response({
             'message': 'Login successful',
             'user': UserSerializer(auth_user).data,
             'role': auth_user.role.name if auth_user.role else None,
         }, status=status.HTTP_200_OK)
+        devices.remember(response, request, auth_user)  # this browser is trusted now
+        return response
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -309,7 +336,8 @@ class TwoFactorVerifyView(APIView):
             _end_pending(request)
             return Response({'error': 'No login in progress. Please log in again.'},
                             status=status.HTTP_400_BAD_REQUEST)
-        if user.is_locked():
+        device = devices.trusted(request, user)
+        if user.is_locked() and device is None:
             _end_pending(request)
             log_event(request, 'LOGIN_BLOCKED_LOCKED', 'app_user', user.id, f'{user.email} (2FA step)', user=user)
             return Response(lockout.refusal(user.locked_until), status=status.HTTP_423_LOCKED)
@@ -327,7 +355,9 @@ class TwoFactorVerifyView(APIView):
             # guessing ends in the usual lockout rather than going on for ever.
             wrong = _count_2fa_failure(user)
             locked_now = False
-            if (wrong is not None and wrong % MAX_2FA_TRIES == 0) or (wrong is None and tries >= MAX_2FA_TRIES):
+            if device and ((wrong is not None and wrong % MAX_2FA_TRIES == 0) or (wrong is None and tries >= MAX_2FA_TRIES)):
+                device_failure(request, user, device, f'{MAX_2FA_TRIES} wrong 2FA codes')
+            elif (wrong is not None and wrong % MAX_2FA_TRIES == 0) or (wrong is None and tries >= MAX_2FA_TRIES):
                 outcome = lockout.record_failure(user)
                 locked_now = outcome is not None
                 if locked_now:
@@ -360,18 +390,24 @@ class TwoFactorVerifyView(APIView):
         except Exception:
             pass
         user.last_login = timezone.now()
-        # Password and code both right: now the failed sign-ins are cleared
-        lockout.clear(user)
+        # Password and code both right: now the failed sign-ins are cleared,
+        # the device's own on a trusted device, else the account's
+        if device:
+            devices.clear_failures(device)
+        else:
+            lockout.clear(user)
         user.save(update_fields=['last_login', 'failed_login_count', 'locked_until'])
         login(request, user)
         start_session_clock(request)
         log_event(request, 'LOGIN_SUCCESS', 'app_user', user.id, f'{user.email} (with 2FA)', user=user)
 
-        return Response({
+        response = Response({
             'message': 'Login successful',
             'user': UserSerializer(user).data,
             'role': user.role.name if user.role else None,
         }, status=status.HTTP_200_OK)
+        devices.remember(response, request, user)  # this browser is trusted now
+        return response
 
 
 # The signed-in account views below check the CSRF token like the rest of the
@@ -705,7 +741,8 @@ class PasswordResetConfirmView(APIView):
 
         user.set_password(new_password)
         user.must_change_password = False
-        lockout.clear(user, keep_block=True)
+        # Proof of the inbox: a lock or a block from wrong passwords goes too
+        lockout.clear(user)
         user.save()
         log_event(request, 'PASSWORD_RESET_DONE', 'app_user', user.id, user.email, user=user)
         return Response({'message': DONE_REPLY})

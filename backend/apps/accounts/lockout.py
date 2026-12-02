@@ -9,14 +9,18 @@ from:
   2nd round  locked for twice that (30)
   3rd round  blocked until a System Administrator unlocks it
 
-A correct sign-in, an admin's unlock or an admin's password reset starts the
-count again. A timed lock that ran out more than a day ago is forgotten too,
-so a few typos weeks apart never add up to a block. A password reset by email
-clears a timed lock but not a block: that is the administrator's to lift.
+A correct sign-in, an admin's unlock or a password reset, by an admin or by
+the owner through "Forgot password", starts the count again. Only the owner
+can open the reset email, so someone who blocks other people's accounts on
+purpose can't keep them out: the owner unblocks it in a minute. A timed lock
+that ran out more than a day ago is forgotten too, so a few typos weeks apart
+never add up to a block.
 
 Wrong 2FA codes come in here as well (views.py counts every few as one wrong
-password). The per-address limit across all accounts is separate:
-utils/login_throttle.py.
+password). The ladder holds back only devices the account has never signed
+in on: one it has signed in on is trusted and goes on signing in, so a lock
+can't be used to keep the owner out (devices.py). The per-address limit
+across all accounts is separate: utils/login_throttle.py.
 
 Stored in the two fields the account already has, so no migration: a block
 is a lock that runs to BLOCKED_UNTIL.
@@ -32,8 +36,9 @@ ROUNDS_TO_BLOCK = 3
 BLOCKED_UNTIL = datetime(9999, 12, 31, tzinfo=dt_timezone.utc)
 FORGET_AFTER = timedelta(days=1)
 
-BLOCKED_MESSAGE = ('Account blocked after repeated failed sign-ins. '
-                   'Ask a System Administrator to unlock it.')
+BLOCKED_MESSAGE = ('Account blocked after repeated failed sign-ins. You can still sign in on a device '
+                   'you have used before, reset your password with "Forgot password", or ask a System '
+                   'Administrator to unlock it.')
 
 
 def max_failed_logins():
@@ -103,10 +108,8 @@ def refusal(until, now=None):
             'code': 'account_locked'}
 
 
-def clear(user, keep_block=False):
-    """Start the count again (sets the fields; the caller saves). keep_block leaves a block in place."""
-    if keep_block and is_blocked(user):
-        return
+def clear(user):
+    """Start the count again, lifting any lock or block (sets the fields; the caller saves)."""
     user.failed_login_count = 0
     user.locked_until = None
 
@@ -123,6 +126,7 @@ def tell_admins(user):
     Notification.objects.bulk_create([
         Notification(recipient=admin, category=Notification.SECURITY,
                      content=f'{user.full_name} ({user.email}) was blocked after repeated failed sign-ins. '
-                             f'Unlock the account from Users on the admin dashboard.')
+                             f'They can unblock it by resetting their password by email, or you can '
+                             f'unlock it from Users on the admin dashboard.')
         for admin in admins
     ])

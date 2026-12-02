@@ -4,7 +4,8 @@ passwords in a row lock the account, for 15 minutes, then 30, and the third
 time block it until a System Administrator unlocks it. Counted per account,
 whatever network the attempts come from. A correct sign-in starts the count
 again, a lock that ran out a day ago is forgotten, a reset by email lifts a
-timed lock but never a block, and unknown emails climb the same ladder.
+timed lock and a block alike (only the owner can open it), and unknown
+emails climb the same ladder.
 """
 from datetime import datetime, timedelta, timezone as dt_timezone
 
@@ -120,6 +121,7 @@ class SignInLadderTests(TestCase):
         self.assertTrue(AuditLog.objects.filter(action='ACCOUNT_BLOCKED').exists())
         notice = Notification.objects.get(recipient=self.admin)
         self.assertIn('Officer (officer@test.ph) was blocked after repeated failed sign-ins', notice.content)
+        self.assertIn('resetting their password by email', notice.content)
 
     def test_a_correct_sign_in_starts_the_count_again(self):
         for _ in range(4):
@@ -128,13 +130,22 @@ class SignInLadderTests(TestCase):
         self.user.refresh_from_db()
         self.assertEqual((self.user.failed_login_count, self.user.locked_until), (0, None))
 
-    def test_a_reset_by_email_lifts_a_lock_but_not_a_block(self):
-        self.user.failed_login_count, self.user.locked_until = 5, timezone.now() + timedelta(minutes=15)
-        lockout.clear(self.user, keep_block=True)
-        self.assertIsNone(self.user.locked_until)
-        self.user.failed_login_count, self.user.locked_until = 15, lockout.BLOCKED_UNTIL
-        lockout.clear(self.user, keep_block=True)
-        self.assertTrue(lockout.is_blocked(self.user))
+    def test_the_owner_unblocks_with_a_password_reset_by_email(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+        User.objects.filter(pk=self.user.pk).update(failed_login_count=15, locked_until=lockout.BLOCKED_UNTIL)
+        self.user.refresh_from_db()
+        self.assertEqual(self.sign_in(PASSWORD).json()['error'], lockout.BLOCKED_MESSAGE)
+        response = Client().post('/api/auth/password-reset/confirm/', {
+            'uid': urlsafe_base64_encode(force_bytes(self.user.pk)),
+            'token': default_token_generator.make_token(self.user),
+            'new_password': 'Fresh-Harbor-2026',
+        }, content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.failed_login_count, self.user.locked_until), (0, None))
+        self.assertEqual(self.sign_in('Fresh-Harbor-2026').status_code, 200)
 
     def test_an_admin_unlocks_a_blocked_account(self):
         User.objects.filter(pk=self.user.pk).update(failed_login_count=15, locked_until=lockout.BLOCKED_UNTIL)
@@ -173,3 +184,89 @@ class SignInLadderTests(TestCase):
                 self.assertEqual(answer['error'], f'Account locked. Try again in {minutes} minutes.')
             else:
                 self.assertEqual(answer['code'], 'account_blocked')
+
+
+@override_settings(CACHES=LOCMEM)
+class TrustedDeviceTests(TestCase):
+    """devices.py: the lock holds back unknown devices, never the owner's own."""
+
+    def setUp(self):
+        cache.clear()
+        role = Role.objects.get_or_create(name='DRRMO_Officer')[0]
+        self.user = User.objects.create_user(email='officer@test.ph', password=PASSWORD, full_name='Officer',
+                                             role=role)
+        self.other = User.objects.create_user(email='other@test.ph', password=PASSWORD, full_name='Other',
+                                              role=role)
+        self.owner = Client()      # the officer's own phone
+        self.stranger = Client()   # someone else, anywhere
+
+    def sign_in(self, client, password, user=None):
+        return client.post('/api/auth/login/', {'email': (user or self.user).email, 'password': password},
+                           content_type='application/json')
+
+    def block(self):
+        User.objects.filter(pk=self.user.pk).update(failed_login_count=15, locked_until=lockout.BLOCKED_UNTIL)
+
+    def test_the_owners_device_still_signs_in_while_the_account_is_blocked(self):
+        self.assertEqual(self.sign_in(self.owner, PASSWORD).status_code, 200)  # trusted from now on
+        self.assertIn('geoalert_device', self.owner.cookies)
+        # Someone else blocks it, round by round, from their own device
+        for _ in range(3):
+            User.objects.filter(pk=self.user.pk).update(locked_until=timezone.now() - timedelta(seconds=1))
+            cache.clear()  # the per-network limit is a separate guard
+            for _ in range(5):
+                self.sign_in(self.stranger, 'Wrong-pass-123')
+        self.user.refresh_from_db()
+        self.assertTrue(lockout.is_blocked(self.user))
+        self.assertEqual(self.sign_in(self.stranger, PASSWORD).json()['code'], 'account_blocked')
+        # The owner on their own phone isn't kept out, and the block stays for everyone else
+        self.assertEqual(self.sign_in(self.owner, PASSWORD).status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(lockout.is_blocked(self.user))
+        self.assertEqual(self.sign_in(self.stranger, PASSWORD).status_code, 423)
+
+    def test_wrong_passwords_on_a_trusted_device_untrust_it_for_good(self):
+        self.sign_in(self.owner, PASSWORD)
+        self.block()
+        for _ in range(5):
+            self.assertEqual(self.sign_in(self.owner, 'Wrong-pass-123').status_code, 401)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.failed_login_count, 15)  # counted on the device, not the account
+        self.assertTrue(AuditLog.objects.filter(action='DEVICE_UNTRUSTED').exists())
+        cache.clear()  # a deploy wipes the file cache: the audit log keeps it untrusted
+        self.assertEqual(self.sign_in(self.owner, PASSWORD).status_code, 423)
+
+    def test_a_forged_cookie_or_another_accounts_trusts_nothing(self):
+        self.block()
+        self.stranger.cookies['geoalert_device'] = 'made-up'
+        self.assertEqual(self.sign_in(self.stranger, PASSWORD).status_code, 423)
+        # Signed in to another account on this browser: not a device of this one
+        self.assertEqual(self.sign_in(self.stranger, PASSWORD, self.other).status_code, 200)
+        self.assertEqual(self.sign_in(self.stranger, PASSWORD).status_code, 423)
+
+    def test_a_device_stays_trusted_for_ninety_days(self):
+        from django.core import signing
+        from apps.accounts import devices
+        from django.test import RequestFactory
+        import time
+
+        def request_with(issued):
+            request = RequestFactory().get('/')
+            request.COOKIES[devices.COOKIE] = signing.dumps([[str(self.user.id), 'n0nce', issued]],
+                                                            salt=devices.SALT)
+            return request
+        self.assertEqual(devices.trusted(request_with(time.time() - 89 * 86400), self.user), 'n0nce')
+        self.assertIsNone(devices.trusted(request_with(time.time() - 91 * 86400), self.user))
+
+    def test_with_2fa_the_owners_device_signs_in_while_blocked(self):
+        import pyotp
+        secret = pyotp.random_base32()
+        User.objects.filter(pk=self.user.pk).update(two_factor_enabled=True, two_factor_secret=secret)
+        self.assertEqual(self.sign_in(self.owner, PASSWORD).json(), {'require_2fa': True})
+        code = lambda: self.owner.post('/api/auth/2fa/verify/', {'code': pyotp.TOTP(secret).now()},  # noqa: E731
+                                       content_type='application/json')
+        self.assertEqual(code().status_code, 200)
+        self.block()
+        cache.clear()  # used codes are remembered; this is a later sign-in
+        self.assertEqual(self.sign_in(self.owner, PASSWORD).json(), {'require_2fa': True})
+        self.assertEqual(code().status_code, 200)
