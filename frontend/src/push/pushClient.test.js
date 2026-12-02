@@ -1,11 +1,12 @@
 import {
   pushSupport, urlBase64ToUint8Array, turnOnPush, turnOffPush, sendTestPush, forgetStaffPush,
+  serverStatus, serverReason,
 } from './pushClient';
 import { readPushAudience, writePushAudience } from '../alarm/memory';
 import { pushApi } from '../api/pushApi';
 
 jest.mock('../api/pushApi', () => ({
-  pushApi: { key: jest.fn(), subscribe: jest.fn(), unsubscribe: jest.fn(), test: jest.fn() },
+  pushApi: { key: jest.fn(), subscribe: jest.fn(), unsubscribe: jest.fn(), test: jest.fn(), status: jest.fn() },
 }));
 
 const CHROME = 'Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36';
@@ -139,8 +140,10 @@ describe('turn on and off', () => {
   it('a failed save on the server undoes a browser subscription this call made', async () => {
     window.localStorage.clear();
     pushManager.getSubscription.mockResolvedValue(null);
-    pushApi.subscribe.mockRejectedValue(new Error('429'));
-    expect(await turnOnPush({ barangayIds: [3], allCity: false, hazardTypeIds: [] })).toEqual({ ok: false, reason: 'error' });
+    pushApi.subscribe.mockRejectedValue({ response: { status: 429, data: { detail: 'Request was throttled.' } } });
+    expect(await turnOnPush({ barangayIds: [3], allCity: false, hazardTypeIds: [] })).toEqual({
+      ok: false, reason: 'error', step: 'server', detail: 'Request was throttled.',
+    });
     expect(pushManager.subscribe).toHaveBeenCalled();
     expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
     expect(readPushAudience()).toBeNull();
@@ -148,8 +151,34 @@ describe('turn on and off', () => {
 
   it('a failed save keeps a browser subscription that was there before', async () => {
     pushApi.subscribe.mockRejectedValue(new Error('offline'));
-    expect(await turnOnPush(null)).toEqual({ ok: false, reason: 'error' });
+    expect(await turnOnPush(null)).toEqual({
+      ok: false, reason: 'error', step: 'server', detail: 'no answer from the server',
+    });
     expect(subscription.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("a browser that won't subscribe is reported as the browser's refusal, with its reason", async () => {
+    const err = new Error('Registration failed - push service error');
+    err.name = 'AbortError';
+    pushManager.subscribe.mockRejectedValue(err);
+    expect(await turnOnPush(null)).toEqual({
+      ok: false, reason: 'error', step: 'browser', detail: 'AbortError: Registration failed - push service error',
+    });
+    expect(pushApi.subscribe).not.toHaveBeenCalled();
+
+    register.mockRejectedValue(new TypeError('Failed to register a ServiceWorker'));
+    expect(await turnOnPush(null)).toMatchObject({ ok: false, step: 'browser', detail: 'TypeError: Failed to register a ServiceWorker' });
+  });
+
+  it('serverStatus asks the server about this subscription, and is null when it cannot', async () => {
+    pushApi.status.mockResolvedValue({ subscribed: true, staff: false, yours: false });
+    expect(await serverStatus(subscription)).toEqual({ subscribed: true, staff: false, yours: false });
+    expect(pushApi.status).toHaveBeenCalledWith('https://fcm.googleapis.com/x');
+    pushApi.status.mockRejectedValue(new Error('net'));
+    expect(await serverStatus(subscription)).toBeNull();
+    pushApi.status.mockClear();
+    expect(await serverStatus(null)).toEqual({ subscribed: false, staff: false, yours: false });
+    expect(pushApi.status).not.toHaveBeenCalled();
   });
 
   it('turning on remembers who made the subscription; turning off forgets it', async () => {
@@ -187,5 +216,20 @@ describe('turn on and off', () => {
     pushApi.test.mockClear();
     await sendTestPush(5);
     expect(pushApi.test).not.toHaveBeenCalled();
+  });
+});
+
+describe('serverReason', () => {
+  it('reads the detail, the first field error, a nested key error, or the status', () => {
+    expect(serverReason({ response: { status: 503, data: { detail: 'Push is not available.' } } }))
+      .toBe('Push is not available.');
+    expect(serverReason({ response: { status: 400, data: { endpoint: ['This is not a supported push endpoint.'] } } }))
+      .toBe('endpoint: This is not a supported push endpoint.');
+    expect(serverReason({ response: { status: 400, data: { non_field_errors: ['Pick a barangay or all of the city.'] } } }))
+      .toBe('Pick a barangay or all of the city.');
+    expect(serverReason({ response: { status: 400, data: { keys: { p256dh: ['p256dh is not a valid P-256 key.'] } } } }))
+      .toBe('keys.p256dh: p256dh is not a valid P-256 key.');
+    expect(serverReason({ response: { status: 502, data: '<html>' } })).toBe('HTTP 502');
+    expect(serverReason(new Error('Network Error'))).toBe('no answer from the server');
   });
 });

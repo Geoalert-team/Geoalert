@@ -1,9 +1,10 @@
 from django.urls import path
 
-from .views import PushKeyView, SubscriptionView, TestPushView
+from .views import PushKeyView, SubscriptionStatusView, SubscriptionView, TestPushView
 
 urlpatterns = [
     path('key/', PushKeyView.as_view()),
     path('subscriptions/', SubscriptionView.as_view()),
+    path('subscriptions/status/', SubscriptionStatusView.as_view()),
     path('subscriptions/test/', TestPushView.as_view()),
 ]

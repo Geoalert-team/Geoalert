@@ -7,6 +7,11 @@ import { hazardsApi } from '../api/hazardsApi';
 import * as client from './pushClient';
 import { readPicks, writePicks, writePushAudience } from '../alarm/memory';
 
+const SUB = { endpoint: 'https://fcm.googleapis.com/x' };
+const RESIDENT_SAVED = { subscribed: true, staff: false, yours: false };
+const STAFF_SAVED = { subscribed: true, staff: true, yours: true };
+const NOT_SAVED = { subscribed: false, staff: false, yours: false };
+
 const mockSeed = jest.fn();
 jest.mock('../alarm/AlarmContext', () => ({ useAlarm: () => ({ seed: mockSeed }) }));
 jest.mock('../api/pushApi', () => ({ pushApi: { key: jest.fn() } }));
@@ -15,6 +20,7 @@ jest.mock('../api/hazardsApi', () => ({ hazardsApi: { types: jest.fn() } }));
 jest.mock('./pushClient', () => ({
   pushSupport: jest.fn(),
   currentSubscription: jest.fn(),
+  serverStatus: jest.fn(),
   turnOnPush: jest.fn(),
   turnOffPush: jest.fn(),
   sendTestPush: jest.fn(),
@@ -35,6 +41,7 @@ beforeEach(() => {
   hazardsApi.types.mockResolvedValue([{ id: 10, name: 'Fire' }, { id: 11, name: 'Flood' }]);
   client.pushSupport.mockReturnValue('supported');
   client.currentSubscription.mockResolvedValue(null);
+  client.serverStatus.mockResolvedValue(NOT_SAVED);
   client.turnOnPush.mockResolvedValue({ ok: true });
   client.turnOffPush.mockResolvedValue();
   client.sendTestPush.mockResolvedValue();
@@ -95,7 +102,8 @@ test('a resident must pick a barangay or all of Talisay City', async () => {
 
 test("saving new picks seeds current alerts so they don't ring", async () => {
   writePicks({ barangayIds: [1], allCity: false, hazardTypeIds: [] });
-  client.currentSubscription.mockResolvedValue({ endpoint: 'https://fcm.googleapis.com/x' });
+  client.currentSubscription.mockResolvedValue(SUB);
+  client.serverStatus.mockResolvedValue(RESIDENT_SAVED);
   const alerts = [
     { id: 'a', severity: 'Red', barangayIds: [1], hazardTypeId: 10 },
     { id: 'b', severity: 'Orange', barangayIds: [2], hazardTypeId: 10 },
@@ -213,49 +221,144 @@ test('staff turn on without picks', async () => {
 });
 
 test('test alert shows the close-the-browser message', async () => {
-  client.currentSubscription.mockResolvedValue({ endpoint: 'https://fcm.googleapis.com/x' });
+  client.currentSubscription.mockResolvedValue(SUB);
+  client.serverStatus.mockResolvedValue(STAFF_SAVED);
   const el = await render({ audience: 'staff' });
-  await click(button(el, 'Turn on'));
+  // Confirmed on: the row's button no longer says Turn on
+  expect(button(el, 'Turn on')).toBeUndefined();
+  await click(button(el, 'Manage'));
   await click(button(el, 'Send a test alert'));
   expect(client.sendTestPush).toHaveBeenCalledWith(20);
   expect(el.textContent).toContain('Sent. Close the browser now: the test arrives in about 20 seconds.');
 });
 
-// ---- each panel only calls its own subscription "On" ----
+// ---- "On" only when the server confirms this panel's own subscription ----
 
 test("the staff panel doesn't call a resident's subscription on, and Turn on links it to the account", async () => {
   writePushAudience('resident');
-  client.currentSubscription.mockResolvedValue({ endpoint: 'https://fcm.googleapis.com/x' });
+  client.currentSubscription.mockResolvedValue(SUB);
+  client.serverStatus.mockResolvedValue(RESIDENT_SAVED);
   const el = await render({ audience: 'staff' });
+  expect(client.serverStatus).toHaveBeenCalledWith(SUB);
   expect(el.textContent).not.toContain('· On');
   await click(button(el, 'Turn on'));
   expect(button(el, 'Turn off')).toBeUndefined();
   await click(button(el, 'Turn on'));
   expect(client.turnOnPush).toHaveBeenCalledWith(null);
   expect(el.textContent).toContain('· On');
+  expect(button(el, 'Turn off')).toBeDefined();
 });
 
 test("the resident panel doesn't call a staff subscription on", async () => {
   writePushAudience('staff');
-  client.currentSubscription.mockResolvedValue({ endpoint: 'https://fcm.googleapis.com/x' });
+  client.currentSubscription.mockResolvedValue(SUB);
+  client.serverStatus.mockResolvedValue(STAFF_SAVED);
   const el = await render({ audience: 'resident' });
   expect(el.textContent).not.toContain('· On');
   await click(button(el, 'Set up'));
   expect(button(el, 'Turn on alerts')).toBeTruthy();
-  expect(button(el, 'Turn off')).toBeUndefined();
+  expect(button(el, 'Turn off alerts')).toBeUndefined();
 });
 
-test("each panel calls its own subscription on, and one whose maker is unknown", async () => {
-  client.currentSubscription.mockResolvedValue({ endpoint: 'https://fcm.googleapis.com/x' });
-  writePushAudience('resident');
+test('each panel calls its own confirmed subscription on, whatever this browser remembers', async () => {
+  client.currentSubscription.mockResolvedValue(SUB);
+  writePushAudience(null);
+  client.serverStatus.mockResolvedValue(RESIDENT_SAVED);
   let el = await render({ audience: 'resident' });
   expect(el.textContent).toContain('· On');
-  writePushAudience('staff');
+  await click(button(el, 'Set up'));
+  expect(button(el, 'Turn off alerts')).toBeDefined();
+  expect(button(el, 'Turn on alerts')).toBeUndefined();
+
+  client.serverStatus.mockResolvedValue(STAFF_SAVED);
   el = await render({ audience: 'staff' });
   expect(el.textContent).toContain('· On');
-  writePushAudience(null);
+  expect(button(el, 'Manage')).toBeDefined();
+
+  // Linked to another officer's account (they never signed out here): not this officer's
+  client.serverStatus.mockResolvedValue({ subscribed: true, staff: true, yours: false });
   el = await render({ audience: 'staff' });
+  expect(el.textContent).not.toContain('· On');
+  expect(button(el, 'Turn on')).toBeDefined();
+});
+
+test("a subscription the server doesn't have reads as off, and Turn on alerts saves it again", async () => {
+  writePushAudience('resident');
+  client.currentSubscription.mockResolvedValue(SUB);
+  const el = await render({ audience: 'resident' });
+  expect(el.textContent).not.toContain('· On');
+  await click(button(el, 'Set up'));
+  expect(button(el, 'Turn off alerts')).toBeUndefined();
+  await click(box(el, 'All of Talisay City'));
+  await click(button(el, 'Turn on alerts'));
+  expect(client.turnOnPush).toHaveBeenCalledWith({ barangayIds: [], allCity: true, hazardTypeIds: [] });
   expect(el.textContent).toContain('· On');
+  expect(el.textContent).toContain('Alerts are on for this phone.');
+  expect(button(el, 'Turn off alerts')).toBeDefined();
+  expect(button(el, 'Turn on alerts')).toBeUndefined();
+});
+
+test("when the server can't be asked, alerts don't read as on and the panel says so", async () => {
+  client.currentSubscription.mockResolvedValue(SUB);
+  client.serverStatus.mockResolvedValue(null);
+  const el = await render({ audience: 'resident' });
+  expect(el.textContent).not.toContain('· On');
+  await click(button(el, 'Set up'));
+  expect(el.textContent).toContain("Couldn't check with GeoAlert whether alerts are on.");
+  expect(button(el, 'Turn on alerts')).toBeDefined();
+});
+
+test('while the server is asked, the panel says so instead of offering a button', async () => {
+  let answer;
+  client.currentSubscription.mockResolvedValue(SUB);
+  client.serverStatus.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  const el = await render({ audience: 'resident' });
+  await click(button(el, 'Set up'));
+  expect(el.textContent).toContain('Checking whether alerts are on…');
+  expect(button(el, 'Turn on alerts')).toBeUndefined();
+  expect(button(el, 'Turn off alerts')).toBeUndefined();
+  await act(async () => { answer(RESIDENT_SAVED); });
+  expect(el.textContent).not.toContain('Checking whether alerts are on…');
+  expect(button(el, 'Turn off alerts')).toBeDefined();
+});
+
+test('turning off flips the button back to Turn on alerts', async () => {
+  client.currentSubscription.mockResolvedValue(SUB);
+  client.serverStatus.mockResolvedValue(RESIDENT_SAVED);
+  const el = await render({ audience: 'resident' });
+  await click(button(el, 'Set up'));
+  await click(button(el, 'Turn off alerts'));
+  expect(client.turnOffPush).toHaveBeenCalled();
+  expect(el.textContent).toContain('Alerts are off.');
+  expect(el.textContent).not.toContain('· On');
+  expect(button(el, 'Turn on alerts')).toBeDefined();
+});
+
+test('a failed turn-on says which side refused and why', async () => {
+  const el = await render({ audience: 'resident' });
+  await click(button(el, 'Set up'));
+  await click(box(el, 'All of Talisay City'));
+
+  client.turnOnPush.mockResolvedValue({
+    ok: false, reason: 'error', step: 'browser', detail: 'AbortError: Registration failed - push service error',
+  });
+  await click(button(el, 'Turn on alerts'));
+  expect(el.textContent).toContain(
+    "Couldn't turn on alerts: this browser wouldn't set up alerts (AbortError: Registration failed - push service error). Please try again.",
+  );
+
+  client.turnOnPush.mockResolvedValue({
+    ok: false, reason: 'error', step: 'server', detail: 'endpoint: This is not a supported push endpoint.',
+  });
+  await click(button(el, 'Turn on alerts'));
+  expect(el.textContent).toContain(
+    "Couldn't turn on alerts: GeoAlert didn't save it (endpoint: This is not a supported push endpoint.). Please try again.",
+  );
+
+  client.turnOnPush.mockResolvedValue({ ok: false, reason: 'error' });
+  await click(button(el, 'Turn on alerts'));
+  expect(el.textContent).toContain("Couldn't turn on alerts. Please try again.");
+  expect(el.textContent).not.toContain('· On');
 });
 
 // ---- no push here: the picks still choose what the page's alarm rings for ----

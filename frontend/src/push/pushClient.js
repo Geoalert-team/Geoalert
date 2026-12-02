@@ -50,9 +50,50 @@ export async function currentSubscription() {
   }
 }
 
+// What the server holds for this browser's subscription ({ subscribed, staff,
+// yours }), or null when it couldn't be asked. A browser keeps a subscription
+// the server never saved or has since dropped, so "On" waits for this.
+export async function serverStatus(sub) {
+  if (!sub) return { subscribed: false, staff: false, yours: false };
+  try {
+    return await pushApi.status(sub.endpoint);
+  } catch {
+    return null;
+  }
+}
+
+const clip = (text) => (text.length > 140 ? `${text.slice(0, 139)}…` : text);
+
+// Why the browser wouldn't subscribe, e.g. "AbortError: Registration failed - push service error"
+function browserReason(err) {
+  if (err && err.name && err.message) return clip(`${err.name}: ${err.message}`);
+  return clip(String((err && (err.name || err.message)) || err || 'unknown'));
+}
+
+// Why the server refused, from its answer: a detail, the first field error, or the status
+export function serverReason(err) {
+  const res = err && err.response;
+  if (!res) return 'no answer from the server';
+  const data = res.data;
+  if (data && typeof data === 'object') {
+    if (typeof data.detail === 'string') return clip(data.detail);
+    const [field, msgs] = Object.entries(data)[0] || [];
+    const first = Array.isArray(msgs) ? msgs[0] : msgs;
+    if (field && first && typeof first !== 'object') {
+      return clip(field === 'non_field_errors' ? String(first) : `${field}: ${first}`);
+    }
+    if (field && first && typeof first === 'object') {
+      const [inner, innerMsgs] = Object.entries(first)[0] || [];
+      if (inner) return clip(`${field}.${inner}: ${Array.isArray(innerMsgs) ? innerMsgs[0] : innerMsgs}`);
+    }
+  }
+  return `HTTP ${res.status}`;
+}
+
 // Residents pass their picks; staff pass null (the server links the
 // subscription to the signed-in account). Which of the two made it is
 // remembered, so each panel and sign-out only treat their own as theirs.
+// A failure says which side refused (step 'browser' or 'server') and why.
 export async function turnOnPush(picks) {
   try {
     // Must come first: it has to run inside the caller's click.
@@ -61,18 +102,29 @@ export async function turnOnPush(picks) {
     // shows a small icon in the address bar instead): not a block
     if (permission !== 'granted') return { ok: false, reason: permission === 'denied' ? 'denied' : 'dismissed' };
 
-    const { enabled, public_key: publicKey } = await pushApi.key();
+    let enabled;
+    let publicKey;
+    try {
+      ({ enabled, public_key: publicKey } = await pushApi.key());
+    } catch (err) {
+      return { ok: false, reason: 'error', step: 'server', detail: serverReason(err) };
+    }
     if (!enabled || !publicKey) return { ok: false, reason: 'disabled' };
 
-    const reg = await navigator.serviceWorker.register(SW_URL);
+    let sub;
     let before = null;
     try {
-      before = (await reg.pushManager.getSubscription()) || null;
-    } catch { /* treated as none */ }
-    const sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicKey),
-    });
+      const reg = await navigator.serviceWorker.register(SW_URL);
+      try {
+        before = (await reg.pushManager.getSubscription()) || null;
+      } catch { /* treated as none */ }
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    } catch (err) {
+      return { ok: false, reason: 'error', step: 'browser', detail: browserReason(err) };
+    }
     const json = sub.toJSON();
     try {
       await pushApi.subscribe({
@@ -82,13 +134,13 @@ export async function turnOnPush(picks) {
         hazard_types: picks ? picks.hazardTypeIds || [] : [],
         all_city: picks ? Boolean(picks.allCity) : false,
       });
-    } catch {
+    } catch (err) {
       // The server has no row for it: a new browser subscription would only
       // make this device look subscribed. One that was here before stays.
       if (!before) {
         try { await sub.unsubscribe(); } catch { /* nothing more to do */ }
       }
-      return { ok: false, reason: 'error' };
+      return { ok: false, reason: 'error', step: 'server', detail: serverReason(err) };
     }
     writePushAudience(picks ? 'resident' : 'staff');
     return { ok: true };

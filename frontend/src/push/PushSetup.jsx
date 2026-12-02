@@ -3,11 +3,11 @@ import { pushApi } from "../api/pushApi";
 import { barangaysApi } from "../api/barangaysApi";
 import { hazardsApi } from "../api/hazardsApi";
 import { useAlarm } from "../alarm/AlarmContext";
-import { readPicks, readPushAudience, writePicks } from "../alarm/memory";
+import { readPicks, writePicks } from "../alarm/memory";
 import { matchesPicks } from "../alarm/ringRules";
 import { alertKey } from "../utils/hazardAlerts";
 import {
-  currentSubscription, pushSupport, sendTestPush, turnOffPush, turnOnPush,
+  currentSubscription, pushSupport, sendTestPush, serverStatus, turnOffPush, turnOnPush,
 } from "./pushClient";
 import "./PushSetup.css";
 
@@ -23,6 +23,13 @@ import "./PushSetup.css";
  */
 const DENIED_TEXT = "Notifications are blocked for this site. Allow them in your browser's site settings, then try again.";
 const DISMISSED_TEXT = "The browser didn't show the notification request, or it was closed. Tap the icon at the left of the address bar, open Permissions, allow Notifications, then tap Turn on alerts again.";
+
+// A failed turn-on says which side refused, so a phone that didn't register can be told apart
+function failText(result, start) {
+  if (result.step === "browser") return `${start}: this browser wouldn't set up alerts (${result.detail}). Please try again.`;
+  if (result.step === "server") return `${start}: GeoAlert didn't save it (${result.detail}). Please try again.`;
+  return `${start}. Please try again.`;
+}
 
 const asList = (data) => (Array.isArray(data) ? data : data?.results || []);
 
@@ -56,6 +63,8 @@ export default function PushSetup({ audience, alerts = [] }) {
   const [open, setOpen] = useState(false);
   const [support, setSupport] = useState(() => pushSupport());
   const [on, setOn] = useState(false);
+  // Asking the server whether this browser's subscription is really saved
+  const [checking, setChecking] = useState(false);
   const [denied, setDenied] = useState(blockedNow);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -84,16 +93,20 @@ export default function PushSetup({ audience, alerts = [] }) {
   useEffect(() => {
     if (!enabled || support !== "supported") return undefined;
     let cancelled = false;
-    Promise.resolve(currentSubscription())
-      .then((sub) => {
-        if (cancelled) return;
-        // Only this panel's own subscription is "On": a resident's made before
-        // signing in isn't the officer's (Turn on links it to the account).
-        // An unknown maker counts as this panel's.
-        const maker = readPushAudience();
-        setOn(Boolean(sub) && (maker === null || maker === panelAudience));
-      })
-      .catch(() => {});
+    setChecking(true);
+    (async () => {
+      const sub = await currentSubscription();
+      const status = sub ? await serverStatus(sub) : null;
+      if (cancelled) return;
+      // "On" only when the server confirms it has this panel's own subscription:
+      // a resident's has no account; staff's is linked to the account signed in
+      // now (Turn on links a resident's made before signing in)
+      const confirmed = Boolean(status && status.subscribed)
+        && (panelAudience === "resident" ? !status.staff : Boolean(status.yours));
+      setOn(confirmed);
+      if (sub && !status) setMessage("Couldn't check with GeoAlert whether alerts are on. Please try again later.");
+      setChecking(false);
+    })().catch(() => { if (!cancelled) setChecking(false); });
     return () => { cancelled = true; };
   }, [enabled, support, panelAudience]);
 
@@ -172,7 +185,7 @@ export default function PushSetup({ audience, alerts = [] }) {
     } else if (result.reason === "disabled") {
       setMessage("Alerts on this phone aren't available right now.");
     } else {
-      setMessage("Couldn't turn on alerts. Please try again.");
+      setMessage(failText(result, "Couldn't turn on alerts"));
     }
   }
 
@@ -183,7 +196,7 @@ export default function PushSetup({ audience, alerts = [] }) {
     const result = await turnOnPush(picks);
     if (!alive.current) return;
     setBusy(false);
-    setMessage(result.ok ? "Saved." : "Saved here, but couldn't update this phone's alerts. Please try again.");
+    setMessage(result.ok ? "Saved." : failText(result, "Saved here, but couldn't update this phone's alerts"));
   }
 
   // No push here (iPhone outside the Home Screen, an in-app browser, blocked
@@ -225,7 +238,7 @@ export default function PushSetup({ audience, alerts = [] }) {
           {on && <span className="push-state"> · On</span>}
         </span>
         <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-          {open ? "Back" : resident ? "Set up" : "Turn on"}
+          {open ? "Back" : resident ? "Set up" : on ? "Manage" : "Turn on"}
         </button>
       </div>
 
@@ -277,6 +290,8 @@ export default function PushSetup({ audience, alerts = [] }) {
             <p className="push-note push-warn">{DENIED_TEXT}</p>
           ) : support !== "supported" ? (
             <Guide support={support} />
+          ) : checking ? (
+            <p className="push-note">Checking whether alerts are on…</p>
           ) : (
             <div className="push-actions">
               {on ? (
@@ -284,7 +299,9 @@ export default function PushSetup({ audience, alerts = [] }) {
                   {resident && (
                     <button type="button" className="push-primary" disabled={busy || !ready} onClick={save}>Save</button>
                   )}
-                  <button type="button" disabled={busy} onClick={turnOff}>Turn off</button>
+                  <button type="button" disabled={busy} onClick={turnOff}>
+                    {resident ? "Turn off alerts" : "Turn off"}
+                  </button>
                   <button type="button" className="push-link" disabled={busy} onClick={sendTest}>Send a test alert</button>
                 </>
               ) : (

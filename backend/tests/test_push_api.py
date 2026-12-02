@@ -277,3 +277,44 @@ class TestPushTests(PushApiBase):
             for _ in range(6):
                 self.assertEqual(self.post_test().status_code, 202)
             self.assertEqual(self.post_test().status_code, 429)
+
+
+@override_settings(**KEYS_ON)
+class StatusTests(PushApiBase):
+    """The panel says "On" only when the server has the subscription."""
+
+    def status(self, endpoint=ENDPOINT, client=None):
+        r = (client or self.client).post('/api/push/subscriptions/status/', {'endpoint': endpoint},
+                                         content_type='application/json')
+        self.assertEqual(r.status_code, 200)
+        return r.json()
+
+    def test_unknown_endpoint_is_not_subscribed(self):
+        self.assertEqual(self.status(), {'subscribed': False, 'staff': False, 'yours': False})
+
+    def test_resident_subscription_is_known_and_not_staff(self):
+        self.post(body(all_city=True))
+        self.assertEqual(self.status(), {'subscribed': True, 'staff': False, 'yours': False})
+
+    def test_staff_subscription_is_yours_only_for_its_account(self):
+        user, c = self.login_staff()
+        self.assertEqual(self.post(body(), client=c).status_code, 201)
+        self.assertEqual(self.status(client=c), {'subscribed': True, 'staff': True, 'yours': True})
+        # Signed out, or another browser asking: still staff, not yours
+        self.assertEqual(self.status(), {'subscribed': True, 'staff': True, 'yours': False})
+
+    def test_a_dropped_subscription_reads_as_off(self):
+        self.post(body(all_city=True))
+        PushSubscription.objects.all().delete()
+        self.assertFalse(self.status()['subscribed'])
+
+    def test_endpoint_is_required(self):
+        r = self.client.post('/api/push/subscriptions/status/', {}, content_type='application/json')
+        self.assertEqual(r.status_code, 400)
+
+    def test_status_is_throttled(self):
+        for _ in range(120):
+            self.status()
+        r = self.client.post('/api/push/subscriptions/status/', {'endpoint': ENDPOINT},
+                             content_type='application/json')
+        self.assertEqual(r.status_code, 429)

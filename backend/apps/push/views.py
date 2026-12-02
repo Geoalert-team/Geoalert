@@ -80,6 +80,30 @@ class SubscriptionView(PushBaseView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class SubscriptionStatusView(PushBaseView):
+    """
+    Whether the server has this browser's subscription, so the panel says "On"
+    only when alerts will really arrive. A browser keeps a subscription the
+    server never saved or has since dropped (a refused save, a dead endpoint).
+    Knowing the endpoint is the permission, as for unsubscribing.
+
+    staff: the subscription is linked to an account. yours: to the account
+    signed in now.
+    """
+    throttle_scope = 'push-status'
+
+    def post(self, request):
+        ser = EndpointSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        sub = PushSubscription.objects.filter(endpoint=ser.validated_data['endpoint']).only('user_id').first()
+        user_id = sub.user_id if sub else None
+        return Response({
+            'subscribed': sub is not None,
+            'staff': user_id is not None,
+            'yours': user_id is not None and request.user.is_authenticated and user_id == request.user.id,
+        })
+
+
 class TestPushView(PushBaseView):
     throttle_scope = 'push-test'
 

@@ -5,6 +5,9 @@ export const pushApi = {
   // Answers { enabled, public_key }; public_key is '' when push is off.
   key: () => client.get('/api/push/key/', BACKGROUND).then((r) => r.data),
   subscribe: (body) => client.post('/api/push/subscriptions/', body).then((r) => r.data),
+  // { subscribed, staff, yours }: whether the server has this browser's subscription
+  status: (endpoint) =>
+    client.post('/api/push/subscriptions/status/', { endpoint }).then((r) => r.data),
   unsubscribe: (endpoint) =>
     client.delete('/api/push/subscriptions/', { data: { endpoint } }).then((r) => r.data),
   test: (endpoint, delaySeconds) =>
