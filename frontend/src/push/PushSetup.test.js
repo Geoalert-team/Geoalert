@@ -232,6 +232,17 @@ test('test alert shows the close-the-browser message', async () => {
   expect(el.textContent).toContain('Sent. Close the browser now: the test arrives in about 20 seconds.');
 });
 
+test('a refused test alert shows the reason it was given', async () => {
+  client.currentSubscription.mockResolvedValue(SUB);
+  client.serverStatus.mockResolvedValue(STAFF_SAVED);
+  client.sendTestPush.mockRejectedValue(new Error('Too many test alerts from this network. Try again in 28 minutes.'));
+  const el = await render({ audience: 'staff' });
+  await click(button(el, 'Manage'));
+  await click(button(el, 'Send a test alert'));
+  expect(el.textContent).toContain('Too many test alerts from this network. Try again in 28 minutes.');
+  expect(el.textContent).not.toContain("Couldn't send the test alert. Please try again.");
+});
+
 // ---- "On" only when the server confirms this panel's own subscription ----
 
 test("the staff panel doesn't call a resident's subscription on, and Turn on links it to the account", async () => {

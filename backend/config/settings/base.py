@@ -276,7 +276,7 @@ REST_FRAMEWORK = {
     # Scoped throttles for the public push endpoints (apps/push/views.py)
     'DEFAULT_THROTTLE_RATES': {
         'push-subscribe': '30/hour',
-        'push-test': '6/hour',
+        'push-test': '20/hour',
         # Each opening of a bell panel asks once
         'push-status': '120/hour',
     },

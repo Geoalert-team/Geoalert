@@ -256,8 +256,8 @@ class TestPushTests(PushApiBase):
         self.post(body(all_city=True))
         with mock.patch('apps.push.outbox.webpush'), self.captureOnCommitCallbacks(execute=True):
             codes = [self.post_test(HTTP_X_FORWARDED_FOR=f'10.8.{i}.1').status_code
-                     for i in range(7)]
-        self.assertEqual(codes, [202] * 6 + [429])
+                     for i in range(21)]
+        self.assertEqual(codes, [202] * 20 + [429])
 
     def test_the_counts_live_in_the_security_cache(self):
         locmem = 'django.core.cache.backends.locmem.LocMemCache'
@@ -274,7 +274,7 @@ class TestPushTests(PushApiBase):
     def test_test_push_is_throttled(self):
         self.post(body(all_city=True))
         with mock.patch('apps.push.outbox.webpush'),                 self.captureOnCommitCallbacks(execute=True):
-            for _ in range(6):
+            for _ in range(20):
                 self.assertEqual(self.post_test().status_code, 202)
             self.assertEqual(self.post_test().status_code, 429)
 

@@ -194,10 +194,36 @@ export async function turnOffPush() {
   try { await pushApi.unsubscribe(endpoint); } catch { /* the server drops dead endpoints itself */ }
 }
 
+// Why a test alert wasn't sent, for the panel to show as it is
+export function testFailure(err) {
+  const res = err && err.response;
+  if (res && res.status === 429) {
+    // DRF gives the wait in Retry-After, and in its words as a fallback
+    const headers = res.headers || {};
+    let seconds = Number(headers['retry-after'] ?? headers['Retry-After']);
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      const m = /available in (\d+) second/.exec((res.data && res.data.detail) || '');
+      seconds = m ? Number(m[1]) : NaN;
+    }
+    const minutes = Number.isFinite(seconds) && seconds > 0 ? Math.max(1, Math.ceil(seconds / 60)) : null;
+    return 'Too many test alerts from this network. '
+      + (minutes ? `Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` : 'Try again later.');
+  }
+  if (res && res.status === 404) {
+    return "The server doesn't have this device's alerts. Turn alerts off, then on again.";
+  }
+  return `Couldn't send the test alert (${serverReason(err)}). Please try again.`;
+}
+
+// Rejects with an Error whose message says why, in words for the panel
 export async function sendTestPush(delaySeconds = 20) {
   const sub = await currentSubscription();
   if (!sub) return;
-  await pushApi.test(sub.endpoint, delaySeconds);
+  try {
+    await pushApi.test(sub.endpoint, delaySeconds);
+  } catch (err) {
+    throw new Error(testFailure(err));
+  }
 }
 
 // For logout: turns off a subscription staff made, and never throws. A

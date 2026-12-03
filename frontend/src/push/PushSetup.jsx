@@ -222,8 +222,9 @@ export default function PushSetup({ audience, alerts = [] }) {
     try {
       await sendTestPush(20);
       if (alive.current) setMessage("Sent. Close the browser now: the test arrives in about 20 seconds.");
-    } catch {
-      if (alive.current) setMessage("Couldn't send the test alert. Please try again.");
+    } catch (err) {
+      // sendTestPush says why (e.g. the hourly limit and when to try again)
+      if (alive.current) setMessage((err && err.message) || "Couldn't send the test alert. Please try again.");
     }
     if (alive.current) setBusy(false);
   }

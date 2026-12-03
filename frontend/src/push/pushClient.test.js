@@ -276,6 +276,31 @@ describe('turn on and off', () => {
     await sendTestPush(5);
     expect(pushApi.test).not.toHaveBeenCalled();
   });
+
+  it('a refused test alert says why: the hourly limit and when to try again, or the reason', async () => {
+    pushApi.test.mockRejectedValue({
+      response: { status: 429, headers: { 'retry-after': '1680' }, data: { detail: 'Request was throttled.' } },
+    });
+    await expect(sendTestPush()).rejects.toThrow('Too many test alerts from this network. Try again in 28 minutes.');
+
+    // No header: the wait comes from DRF's words
+    pushApi.test.mockRejectedValue({
+      response: { status: 429, headers: {}, data: { detail: 'Request was throttled. Expected available in 40 seconds.' } },
+    });
+    await expect(sendTestPush()).rejects.toThrow('Try again in 1 minute.');
+
+    pushApi.test.mockRejectedValue({ response: { status: 429, headers: {}, data: {} } });
+    await expect(sendTestPush()).rejects.toThrow('Too many test alerts from this network. Try again later.');
+
+    pushApi.test.mockRejectedValue({ response: { status: 404, data: { detail: 'Unknown subscription.' } } });
+    await expect(sendTestPush()).rejects.toThrow("The server doesn't have this device's alerts. Turn alerts off, then on again.");
+
+    pushApi.test.mockRejectedValue({ response: { status: 503, data: { detail: 'Push is not available.' } } });
+    await expect(sendTestPush()).rejects.toThrow("Couldn't send the test alert (Push is not available.). Please try again.");
+
+    pushApi.test.mockRejectedValue(new Error('Network Error'));
+    await expect(sendTestPush()).rejects.toThrow("Couldn't send the test alert (no answer from the server). Please try again.");
+  });
 });
 
 describe('serverReason', () => {
