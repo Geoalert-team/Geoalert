@@ -465,3 +465,32 @@ button.adm-system:hover { border-color: var(--adm-line-strong); }
 .adm-networks-head { padding: 18px 20px 0; margin-bottom: 12px; }
 .adm-networks-head p { color: var(--db-soft); font-size: .88rem; max-width: 70ch; }
 .adm-networks > .adm-empty { padding: 0 20px 20px; }
+.adm-networks-tools { display: flex; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
+.adm-networks-toggle {
+  display: inline-flex; align-items: center; gap: 6px; margin-left: -6px; padding: 4px 6px;
+  border: 0; border-radius: 8px; background: none; color: var(--db-heading); cursor: pointer;
+}
+.adm-networks-toggle:hover { background: var(--adm-row-hover); }
+.adm-networks-toggle:focus-visible { outline: none; box-shadow: var(--adm-focus); }
+.adm-networks-you {
+  margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #e8eef8; color: var(--db-navy);
+  font-size: .7rem; font-weight: 800; text-transform: uppercase;
+}
+.adm-networks-sub { margin-top: 2px; font-size: .8rem; }
+.adm-networks-unblock { color: var(--good); }
+.adm-networks .adm-table tbody tr.is-open > td { background: var(--adm-row-hover); border-bottom: 0; }
+.adm-networks .adm-table tbody tr.adm-networks-detail > td,
+.adm-networks .adm-table tbody tr.adm-networks-detail:hover > td { padding: 2px 20px 18px 44px; background: var(--adm-row-hover); }
+.adm-networks-hints { display: grid; gap: 6px; margin: 6px 0 12px; padding: 0; list-style: none; }
+.adm-networks-hints li { padding: 8px 12px; border: 1px solid var(--adm-line); border-radius: 9px; background: #fff; font-size: .85rem; }
+.adm-networks-hints li.is-good { border-color: #bfe3cc; background: var(--good-tint); color: var(--good); }
+.adm-networks-hints li.is-bad { border-color: #f6c9c4; background: var(--bad-tint); color: var(--bad); }
+.adm-networks-hints li.is-warn { border-color: #f3dca8; background: var(--warn-tint); color: var(--warn); }
+.adm-networks .adm-networks-accounts { width: 100%; border-collapse: collapse; border: 1px solid var(--adm-line); background: #fff; }
+.adm-networks .adm-networks-accounts th,
+.adm-networks .adm-networks-accounts td { padding: 8px 12px; border-bottom: 1px solid var(--adm-line); background: #fff; font-size: .84rem; text-align: left; }
+.adm-networks .adm-networks-accounts th { color: var(--db-soft); font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
+.adm-networks .adm-networks-accounts tbody tr:last-child td { border-bottom: 0; }
+.adm-networks-account { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.adm-networks-flag { color: var(--bad); font-size: .74rem; font-weight: 800; }
+.adm-networks-none { margin: 8px 0 0; font-size: .84rem; }

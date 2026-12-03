@@ -350,9 +350,68 @@ class NetworkLadderTests(TestCase):
                                     content_type='application/json').status_code, 400)
         self.assertEqual(admin.post('/api/admin-dashboard/networks/unblock/', {'ip': '127.0.0.1'},
                                     content_type='application/json').status_code, 200)
-        self.assertEqual(networks.listing(), [])
+        # Still listed, as clear, so it can be blocked again
+        self.assertEqual([r['status'] for r in networks.listing()], ['clear'])
         User.objects.filter(pk=self.users[3].pk).update(failed_login_count=0, locked_until=None)
         self.assertEqual(self.sign_in(Client(), self.users[3], PASSWORD).status_code, 200)
+
+    def admin_post(self, path, ip):
+        admin = Client()
+        admin.force_login(self.admin)
+        return admin.post(f'/api/admin-dashboard/networks/{path}/', {'ip': ip}, content_type='application/json')
+
+    def test_an_admin_blocks_a_network_by_hand(self):
+        from apps.accounts import networks
+        self.assertEqual(self.admin_post('block', 'nonsense').status_code, 400)
+        self.assertEqual(self.admin_post('block', '127.0.0.1').status_code, 200)
+        # New devices are refused for every email, with an account or without
+        self.assertEqual(self.sign_in(Client(), self.users[1], PASSWORD).json()['code'], 'network_blocked')
+        response = Client().post('/api/auth/login/', {'email': 'nobody@test.ph', 'password': 'x'},
+                                 content_type='application/json')
+        self.assertEqual(response.json()['code'], 'network_blocked')
+        # but a device that signed in there before still gets in
+        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).status_code, 200)
+        row = networks.listing()[0]
+        self.assertEqual((row['ip'], row['status'], row['by_admin']), ('127.0.0.1', 'blocked', True))
+        # Blocking it again writes nothing new
+        self.admin_post('block', '127.0.0.1')
+        self.assertEqual(AuditLog.objects.filter(action='NETWORK_BLOCKED').count(), 1)
+        # Weeks later it is still blocked, and still listed so it can be unblocked
+        AuditLog.objects.update(created_at=timezone.now() - timedelta(days=40))
+        cache.clear()
+        self.assertEqual([r['status'] for r in networks.listing()], ['blocked'])
+        self.assertEqual(self.sign_in(Client(), self.users[1], PASSWORD).json()['code'], 'network_blocked')
+        self.assertEqual(self.admin_post('unblock', '127.0.0.1').status_code, 200)
+        self.assertEqual(self.sign_in(Client(), self.users[1], PASSWORD).status_code, 200)
+
+    def test_only_a_system_admin_blocks_a_network(self):
+        officer = Client()
+        officer.force_login(self.users[1])
+        response = officer.post('/api/admin-dashboard/networks/block/', {'ip': '203.0.113.5'},
+                                content_type='application/json')
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(AuditLog.objects.filter(action='NETWORK_BLOCKED').exists())
+
+    def test_the_list_shows_the_accounts_tried_and_who_signed_in(self):
+        from apps.accounts import networks
+        # officer0 signed in from here in setUp; a network with no failures isn't listed
+        self.assertEqual(networks.listing(), [])
+        self.sign_in(self.stranger, self.users[1], 'Wrong-pass-123')
+        self.sign_in(self.stranger, self.users[1], 'Wrong-pass-123')
+        self.stranger.post('/api/auth/login/', {'email': 'Nobody@Test.ph', 'password': 'x'},
+                           content_type='application/json')
+        admin = Client()
+        admin.force_login(self.admin)
+        data = admin.get('/api/admin-dashboard/networks/').json()
+        self.assertEqual(data['your_ip'], '127.0.0.1')
+        [net] = data['results']
+        self.assertEqual((net['ip'], net['status'], net['failed']), ('127.0.0.1', 'clear', 3))
+        accounts = {a['email'].lower(): a for a in net['accounts']}
+        self.assertEqual(accounts['officer1@test.ph']['failed'], 2)
+        self.assertEqual(accounts['officer1@test.ph']['account']['name'], 'Officer 1')
+        self.assertIsNone(accounts['nobody@test.ph']['account'])
+        # A staff account signing in fine from here suggests the network is theirs
+        self.assertEqual((accounts['officer0@test.ph']['signed_in'], accounts['officer0@test.ph']['failed']), (1, 0))
 
     def test_emails_with_no_account_strike_the_network_too(self):
         from apps.accounts.views import cache as security_cache

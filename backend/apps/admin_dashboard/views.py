@@ -295,15 +295,34 @@ class UnlockUserView(APIView):
 class BlockedNetworksView(APIView):
     """
     GET /api/admin-dashboard/networks/
-    Networks refused or blocked for new devices because their wrong passwords
-    blocked accounts (apps/accounts/networks.py), most recent first.
-    System Admin only.
+    Networks blocked or refused for new devices, and those with failed
+    sign-ins lately, with the accounts tried from each (apps/accounts/networks.py
+    listing()). your_ip is the admin's own network, so the screen can warn
+    before they block it. System Admin only.
     """
     permission_classes = [IsAuthenticated, IsSystemAdmin]
 
     def get(self, request):
         from apps.accounts import networks
-        return Response({'results': networks.listing()})
+        return Response({'results': networks.listing(), 'your_ip': client_ip(request)})
+
+
+class BlockNetworkView(APIView):
+    """
+    POST /api/admin-dashboard/networks/block/  {"ip": "203.0.113.5"}
+    Blocks a network for new devices until an administrator unblocks it.
+    Devices that signed in there before still can. System Admin only.
+    """
+    permission_classes = [IsAuthenticated, IsSystemAdmin]
+
+    def post(self, request):
+        from apps.accounts import networks
+        from utils.login_throttle import valid_ip
+        ip = valid_ip(request.data.get('ip') if isinstance(request.data.get('ip'), str) else '')
+        if not ip:
+            return Response({'ip': 'Not a network address.'}, status=status.HTTP_400_BAD_REQUEST)
+        networks.block(request, ip)
+        return Response({'message': f'New devices on {ip} are blocked.'})
 
 
 class UnblockNetworkView(APIView):
