@@ -130,13 +130,15 @@ def refusal(ip, now=None):
     if until is None or until <= now:
         return None
     if is_blocked_until(until):
-        return {'error': 'Sign-ins from new devices on this network are blocked after repeated failed '
-                         'sign-ins. You can still sign in on a device you have used before, or ask a '
-                         'System Administrator.', 'code': 'network_blocked'}
+        return {'error': 'Sign-ins from new phones and computers on this network are blocked because the '
+                         'wrong password was entered too many times. You can still sign in on the phone '
+                         'or computer you usually use for GeoAlert, or ask a System Administrator to '
+                         'unblock this network.', 'code': 'network_blocked'}
     from math import ceil
     left = max(1, ceil((until - now).total_seconds() / 60))
-    return {'error': f'Too many failed sign-ins from this network. New devices can try again in {left} '
-                     f'minute{"" if left == 1 else "s"}; a device you have used before can sign in now.',
+    return {'error': f'The wrong password was entered too many times on this network. New phones and '
+                     f'computers can try again in {left} minute{"" if left == 1 else "s"}. The phone or '
+                     f'computer you usually use for GeoAlert can sign in now.',
             'code': 'network_refused'}
 
 

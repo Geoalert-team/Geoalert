@@ -36,9 +36,10 @@ ROUNDS_TO_BLOCK = 3
 BLOCKED_UNTIL = datetime(9999, 12, 31, tzinfo=dt_timezone.utc)
 FORGET_AFTER = timedelta(days=1)
 
-BLOCKED_MESSAGE = ('Account blocked after repeated failed sign-ins. You can still sign in on a device '
-                   'you have used before, reset your password with "Forgot password", or ask a System '
-                   'Administrator to unlock it.')
+BLOCKED_MESSAGE = ('This account is blocked because the wrong password was entered too many times. '
+                   'To get back in, sign in on the phone or computer you usually use for GeoAlert, '
+                   'reset your password with "Forgot password?", or ask a System Administrator to '
+                   'unblock it.')
 
 
 def max_failed_logins():
