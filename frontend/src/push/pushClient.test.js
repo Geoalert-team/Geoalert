@@ -1,6 +1,6 @@
 import {
   pushSupport, urlBase64ToUint8Array, turnOnPush, turnOffPush, sendTestPush, forgetStaffPush,
-  serverStatus, serverReason,
+  serverStatus, serverReason, activeRegistration,
 } from './pushClient';
 import { readPushAudience, writePushAudience } from '../alarm/memory';
 import { pushApi } from '../api/pushApi';
@@ -168,6 +168,65 @@ describe('turn on and off', () => {
 
     register.mockRejectedValue(new TypeError('Failed to register a ServiceWorker'));
     expect(await turnOnPush(null)).toMatchObject({ ok: false, step: 'browser', detail: 'TypeError: Failed to register a ServiceWorker' });
+  });
+
+  // A first-time worker that is still installing, as a slow phone leaves it
+  const installingWorker = () => {
+    const listeners = [];
+    return {
+      state: 'installing',
+      addEventListener: (type, fn) => { if (type === 'statechange') listeners.push(fn); },
+      become(state) { this.state = state; listeners.forEach((fn) => fn()); },
+    };
+  };
+  const neverReady = () => new Promise(() => {});
+
+  it('the first tap waits for a new worker to start before subscribing (no "no active Service Worker")', async () => {
+    const worker = installingWorker();
+    const reg = { pushManager, active: null, installing: worker, waiting: null };
+    register.mockResolvedValue(reg);
+    navigator.serviceWorker.ready = neverReady();
+    pushManager.subscribe.mockImplementation(() =>
+      reg.active ? Promise.resolve(subscription) : Promise.reject(Object.assign(
+        new Error("Failed to execute 'subscribe' on 'PushManager': Subscription failed - no active Service Worker"),
+        { name: 'AbortError' },
+      )));
+
+    const pending = turnOnPush(null);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+    worker.become('installed');
+    worker.become('activating');
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+    reg.active = worker;
+    reg.installing = null;
+    worker.become('activated');
+    expect(await pending).toEqual({ ok: true });
+    expect(pushManager.subscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('a worker that fails to install is reported, not left hanging', async () => {
+    const worker = installingWorker();
+    const reg = { pushManager, active: null, installing: worker, waiting: null };
+    register.mockResolvedValue(reg);
+    navigator.serviceWorker.ready = neverReady();
+    const pending = turnOnPush(null);
+    await new Promise((r) => setTimeout(r, 0));
+    reg.installing = null;
+    worker.become('redundant');
+    expect(await pending).toEqual({
+      ok: false, reason: 'error', step: 'browser', detail: 'Error: the alert service failed to start',
+    });
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('an already running worker is used straight away; one that never starts times out', async () => {
+    register.mockResolvedValue({ pushManager, active: {} });
+    navigator.serviceWorker.ready = neverReady();
+    await expect(activeRegistration(50)).resolves.toMatchObject({ pushManager });
+
+    register.mockResolvedValue({ pushManager, active: null, installing: null, waiting: null });
+    await expect(activeRegistration(50)).rejects.toThrow('the alert service did not start in time');
   });
 
   it('serverStatus asks the server about this subscription, and is null when it cannot', async () => {

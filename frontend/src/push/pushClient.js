@@ -30,6 +30,39 @@ export function urlBase64ToUint8Array(s) {
   return out;
 }
 
+const START_WAIT_MS = 15000;
+
+// register() settles while a first-time worker is still installing, and
+// subscribe() refuses until one is active ("Subscription failed - no active
+// Service Worker"): a phone is slow enough to hit that on the first tap.
+// So wait for it to start, or fail with a reason instead of hanging.
+export async function activeRegistration(wait = START_WAIT_MS) {
+  const sw = navigator.serviceWorker;
+  const reg = await sw.register(SW_URL);
+  if (reg.active) return reg;
+  const worker = reg.installing || reg.waiting;
+  let timer;
+  const started = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('the alert service did not start in time')), wait);
+    if (worker && typeof worker.addEventListener === 'function') {
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'activated') resolve(reg);
+        // Failed to install, and nothing else is on its way
+        else if (worker.state === 'redundant' && !reg.active && !reg.installing && !reg.waiting) {
+          reject(new Error('the alert service failed to start'));
+        }
+      });
+    }
+    // Settles once this site's worker is active, whichever copy that is
+    Promise.resolve(sw.ready).then(() => resolve(reg), () => {});
+  });
+  try {
+    return await started;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // `ready` never settles when nothing is registered, so ask for the registration.
 async function getRegistration() {
   const sw = navigator.serviceWorker;
@@ -114,7 +147,7 @@ export async function turnOnPush(picks) {
     let sub;
     let before = null;
     try {
-      const reg = await navigator.serviceWorker.register(SW_URL);
+      const reg = await activeRegistration();
       try {
         before = (await reg.pushManager.getSubscription()) || null;
       } catch { /* treated as none */ }
