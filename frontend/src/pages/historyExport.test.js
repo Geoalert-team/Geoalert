@@ -105,15 +105,15 @@ test('nothing ticked, nothing to download; a failure is shown and the window sta
   expect(downloadBlob).not.toHaveBeenCalled();
 });
 
-test('BFP sees the fire and flood records, never landslides, and exports those', async () => {
+test('BFP sees the fire records only, never floods or landslides, and exports those', async () => {
   useAuth.mockReturnValue({ canPublish: false, canCloseFires: true, user: { role: { name: 'BFP_Personnel' } } });
   const el = await render();
-  expect(historyApi.list).toHaveBeenLastCalledWith({ types: 'Fire,Flood' });
-  expect([...el.querySelectorAll('.db-tab')].map((t) => t.textContent)).toEqual(['Fire and flood', 'Flood', 'Fire']);
+  expect(historyApi.list).toHaveBeenLastCalledWith({ types: 'Fire' });
+  expect(el.querySelector('h1').textContent).toBe('Fire records');
+  expect(el.querySelectorAll('.db-tab')).toHaveLength(0); // one type: nothing to pick between
 
   await click(button(el, 'Export'));
-  expect([...el.querySelectorAll('.db-history-export fieldset')][0].textContent).not.toMatch(/Landslide/);
-  await click(check(el, 'Flood'));
+  expect([...el.querySelectorAll('.db-history-export fieldset')][0].textContent).not.toMatch(/Landslide|Flood/);
   await click(button(el, 'Download'));
   expect(historyApi.export).toHaveBeenCalledWith({ file: 'xlsx', types: 'Fire' });
   expect(downloadBlob).toHaveBeenCalledWith(expect.stringMatching(/^history-fire-\d{4}-\d\d-\d\d\.xlsx$/), expect.any(Blob));

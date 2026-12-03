@@ -29,7 +29,7 @@ def serialized(notification):
 class NotificationAlarmTests(FireSetupMixin, TestCase):
     def setUp(self):
         super().setUp()
-        # DRRMO officers can't act on fires and floods (the BFP does), so the
+        # DRRMO officers can't act on fires (the BFP does), so the
         # officer-driven tests use a type that is the DRRMO's
         self.landslide = HazardType.objects.create(name='Landslide', logo_class='landslide', is_active=True)
 

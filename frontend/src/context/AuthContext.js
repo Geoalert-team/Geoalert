@@ -153,15 +153,15 @@ export function AuthProvider({ children }) {
   const canPublish =
     user &&
     ["DRRMO_Officer", "System_Admin"].includes(user.role?.name || user.role);
-  // Closing a fire with the BFP figures: DRRMO and admins, and BFP personnel
-  // (who handle fires and floods: canHandle below)
+  // Staff who see reported spots, post news and export history: DRRMO and
+  // admins, and BFP personnel (who decide and close fires: canHandle below)
   const canCloseFires =
     user &&
     ["DRRMO_Officer", "System_Admin", "BFP_Personnel"].includes(user.role?.name || user.role);
   // Posting to the newsfeed: the same people (the server checks each post)
   const canPostNews = canCloseFires;
-  // Deciding a report or closing a hazard of this type: BFP fires and
-  // floods, DRRMO and admins every type (utils/roles.js)
+  // Deciding a report or closing a hazard of this type: BFP fires, DRRMO
+  // and admins every other type (utils/roles.js)
   const canHandle = (type) => handlesHazard(user, type);
 
   return (

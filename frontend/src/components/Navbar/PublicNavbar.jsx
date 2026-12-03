@@ -30,7 +30,7 @@ const PUBLIC_LINKS = [
 ];
 
 // Barangay Personnel don't get History or Reports. BFP Personnel get History
-// (their fires and floods), Reports & Analytics and Trend Analysis (matches the
+// (their fires), Reports & Analytics and Trend Analysis (matches the
 // route gates in App.jsx).
 // Reports & Analytics and Trend Analysis are two modules with an entry each; the old
 // /app/analytics link lands on Trend Analysis. The icons are the dashboards' own.

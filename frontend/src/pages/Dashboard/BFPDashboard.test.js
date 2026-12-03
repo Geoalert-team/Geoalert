@@ -46,8 +46,8 @@ const REPORTS = [
   { id: 'r1', status: 'Validated', hazard_zone: 'z1', description: 'House on fire',
     hazard_type_details: { name: 'Fire' }, barangay_details: { name: 'Zone 12' },
     created_at: '2026-10-29T08:00:00Z', puroks: [], photos: [] },
-  { id: 'r2', status: 'Pending', hazard_zone: null, description: 'Knee-deep water on the highway',
-    hazard_type_details: { name: 'Flood' }, barangay_details: { name: 'Tabunok' },
+  { id: 'r2', status: 'Pending', hazard_zone: null, description: 'Smoke from a warehouse roof',
+    hazard_type_details: { name: 'Fire' }, barangay_details: { name: 'Tabunok' },
     created_at: '2026-10-29T09:00:00Z', puroks: [], photos: [] },
 ];
 
@@ -67,9 +67,9 @@ const metric = (el, label) => [...el.querySelectorAll('.adm-metric')]
   .find((m) => m.textContent.includes(label)).querySelector('.adm-metric-value').textContent;
 const button = (el, text) => [...el.querySelectorAll('button')].find((b) => b.textContent.includes(text));
 
-test('counts the fires and floods on the map and the reports waiting for BFP', async () => {
+test('counts the fires on the map, not the floods, and the reports waiting for BFP', async () => {
   const el = await render();
-  expect(metric(el, 'Active fires and floods')).toBe('2');
+  expect(metric(el, 'Active fires')).toBe('1');
   expect(metric(el, 'Awaiting your review')).toBe('1');
 });
 
@@ -77,41 +77,46 @@ test('BFP validates and pushes or rejects a waiting report itself', async () => 
   const el = await render();
   const rows = el.querySelectorAll('.drm-report');
   expect(rows).toHaveLength(1);
-  expect(rows[0].textContent).toContain('Knee-deep water on the highway');
+  expect(rows[0].textContent).toContain('Smoke from a warehouse roof');
   expect(rows[0].textContent).toContain('Validate and push');
   expect(rows[0].textContent).toContain('Reject');
 });
 
-test('the active hazards card lists fires and floods', async () => {
+test('the active hazards card lists fires only', async () => {
   await render();
-  expect(mockSeen.zones.types).toEqual(['Fire', 'Flood']);
+  expect(mockSeen.zones.types).toEqual(['Fire']);
 });
 
-test('File a report opens the form for every hazard type with BFP ranks', async () => {
+test('File a report opens the form for fires only, with BFP ranks', async () => {
   const el = await render();
   expect(el.querySelector('[data-testid="report-form"]')).toBeNull();
   await act(async () => { button(el, 'File a report').click(); });
   expect(el.querySelector('[data-testid="report-form"]')).not.toBeNull();
-  expect(mockSeen.form.types).toBeUndefined();
+  expect(mockSeen.form.types).toEqual(['Fire']);
   expect(mockSeen.form.positions).toEqual(['Fire Officer I']);
 
   // Sending closes the form and reloads the list
   reportsApi.list.mockClear();
-  await act(async () => { mockSeen.form.onSent('Flood'); });
+  await act(async () => { mockSeen.form.onSent('Fire'); });
   expect(el.querySelector('[data-testid="report-form"]')).toBeNull();
   expect(reportsApi.list).toHaveBeenCalled();
 });
 
-test('a landslide report the BFP filed is listed for the DRRMO to decide', async () => {
+test('an older flood or landslide report the BFP filed is listed for the DRRMO to decide', async () => {
   reportsApi.list.mockImplementation(() => Promise.resolve([
     ...REPORTS,
     { id: 'r3', status: 'Pending', hazard_zone: null, description: 'Rocks on the mountain road',
       hazard_type_details: { name: 'Landslide' }, barangay_details: { name: 'Manipis' },
       created_at: '2026-10-29T10:00:00Z', puroks: [], photos: [] },
+    { id: 'r4', status: 'Pending', hazard_zone: null, description: 'Knee-deep water on the highway',
+      hazard_type_details: { name: 'Flood' }, barangay_details: { name: 'Tabunok' },
+      created_at: '2026-10-29T11:00:00Z', puroks: [], photos: [] },
   ]));
   const el = await render();
   expect(metric(el, 'Awaiting your review')).toBe('1');
-  const row = [...el.querySelectorAll('.drm-report')].find((r) => r.textContent.includes('Rocks on the mountain road'));
-  expect(row.textContent).toContain('Sent to the DRRMO, which decides it.');
-  expect(row.textContent).not.toMatch(/Validate and push|Reject/);
+  for (const words of ['Rocks on the mountain road', 'Knee-deep water on the highway']) {
+    const row = [...el.querySelectorAll('.drm-report')].find((r) => r.textContent.includes(words));
+    expect(row.textContent).toContain('Sent to the DRRMO, which decides it.');
+    expect(row.textContent).not.toMatch(/Validate and push|Reject/);
+  }
 });

@@ -14,7 +14,7 @@ import {
 
 // The incident report queue: tabs by status, search and filters, and the
 // report's detail, "Validate and push" and Reject. The DRRMO dashboard shows
-// every report in it; the BFP dashboard the fire and flood reports it decides
+// every report in it; the BFP dashboard the fire reports it decides
 // (the server sends each account the reports it may see and refuses a
 // decision outside them). Moved here from DRRMODashboard.jsx unchanged.
 // Styles are in css/DRRMODashboard.css.

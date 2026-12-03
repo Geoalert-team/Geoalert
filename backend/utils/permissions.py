@@ -31,19 +31,26 @@ class IsBarangayPersonnel(BasePermission):
         ]
 
 
-# Bureau of Fire Protection personnel process the reports of fires and floods:
-# they validate or reject them, close and withdraw the hazards made from them,
-# and see and export their history. On those two the DRRMO only assists: it
-# sees them and gives the second approval on an Extreme alert. The DRRMO
-# processes every other type (landslides). Both file reports of any type.
+# Who does what with incident reports:
+#
+#   Barangay personnel  file reports of any type, for their own barangay.
+#   BFP personnel       file, validate or reject, and resolve fire reports,
+#                       and nothing else; they see and export fire history.
+#   DRRMO officers      validate or reject, and resolve, floods, landslides
+#                       and every other type but fire. They don't file
+#                       reports. They still see the fires, and give the
+#                       second approval on an Extreme alert of any type.
+#   System admins       process what DRRMO officers do, and may file.
+#
 # Every view that decides, closes or withdraws asks handles() about the
-# report or zone in hand.
+# report or zone in hand; filing a report asks may_report().
 BFP_ROLE = 'BFP_Personnel'
 OFFICER_ROLES = ('DRRMO_Officer', 'System_Admin')
+REPORTERS = ('Barangay_Personnel', BFP_ROLE, 'System_Admin')
 
 # Hazard type names, lower case. The website keeps the same list
 # (frontend/src/utils/roles.js).
-BFP_HAZARDS = ('fire', 'flood')
+BFP_HAZARDS = ('fire',)
 
 
 def is_bfp(user):
@@ -63,13 +70,30 @@ def is_bfp_hazard(hazard_type):
 def handles(user, hazard_type):
     """
     Whether this account processes (decides, closes, withdraws) a report or
-    hazard of this type: BFP personnel fires and floods, DRRMO officers and
-    admins every other type.
+    hazard of this type: BFP personnel fires, DRRMO officers and admins
+    every other type (floods, landslides).
     """
     role = getattr(getattr(user, 'role', None), 'name', None)
     if role == BFP_ROLE:
         return is_bfp_hazard(hazard_type)
     return role in OFFICER_ROLES and not is_bfp_hazard(hazard_type)
+
+
+def may_report(user, hazard_type=None):
+    """
+    Whether this account files incident reports, and with a hazard_type one
+    of that type: barangay personnel and admins any type, BFP personnel
+    fires only, DRRMO officers none.
+    """
+    role = getattr(getattr(user, 'role', None), 'name', None)
+    if role not in REPORTERS:
+        return False
+    return hazard_type is None or role != BFP_ROLE or is_bfp_hazard(hazard_type)
+
+
+REPORT_REFUSED = "DRRMO officers don't file reports. Barangay personnel and the BFP do."
+BFP_REPORTS_FIRES = ('BFP personnel report fires only. Floods, landslides and other hazards '
+                     'are reported by barangay personnel.')
 
 
 class IsBFPPersonnel(BasePermission):
@@ -100,5 +124,5 @@ class IsAnalyticsViewer(BasePermission):
 def refused_text(hazard_type):
     """Why a report or hazard of this type isn't this account's to process."""
     if is_bfp_hazard(hazard_type):
-        return 'Fire and flood reports are processed by the BFP; the DRRMO assists.'
-    return 'This hazard is processed by the DRRMO.'
+        return 'Fire reports are processed by the BFP.'
+    return 'Flood, landslide and other reports are processed by the DRRMO.'

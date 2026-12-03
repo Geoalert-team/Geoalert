@@ -1,12 +1,12 @@
 """
-BFP personnel, against a real database. They file reports of any type for
-any barangay, and handle fires and floods: they read every such report and
-hear of each new one, validate, attach or reject them, close and withdraw the
-hazards made from them, get their alerts city-wide, and see and export their
-history. On fires and floods the DRRMO only assists: it reads them and
-gives the second approval on an Extreme alert (refusing one too), but
-doesn't decide, close or withdraw them. It decides landslides, including one
-the BFP filed; the BFP can only follow it.
+BFP personnel, against a real database. They handle fires and nothing else:
+they file fire reports for any barangay, read every fire report and hear of
+each new one, validate, attach or reject them, close and withdraw the fires
+made from them, get fire alerts city-wide, and see and export fire history.
+The DRRMO handles floods and landslides: it validates or rejects them and
+closes or withdraws them, and files no reports. On fires it reads them and
+gives the second approval on an Extreme alert (refusing one too), but doesn't
+decide, close or withdraw them. Barangay personnel file reports of any type.
 """
 from datetime import timedelta
 
@@ -34,7 +34,7 @@ from apps.reports.trend_patterns import PatternsView, PlacesView
 from apps.reports.trends import TrendsView
 from apps.reports.views import ReportPrintedView
 from tests.fire_setup import FireSetupMixin
-from utils.permissions import handles
+from utils.permissions import BFP_REPORTS_FIRES, REPORT_REFUSED, handles
 
 OK = {'alarm_level': '1ST ALARM', 'property_category': 'RESIDENTIAL',
       'property_subcategory': 'SINGLE AND TWO FAMILY DWELLING'}
@@ -63,26 +63,27 @@ class BfpRoleTests(FireSetupMixin, TestCase):
         self.report(self.near, hazard_zone=zone, status='Validated')
         return zone
 
-    def filing(self, hazard, **kw):
-        body = {'barangay': self.next.id, 'hazard_type': hazard.id, 'description': 'Water up to the knees',
+    def filing(self, hazard, user=None, **kw):
+        body = {'barangay': self.next.id, 'hazard_type': hazard.id, 'description': 'Smoke over the roofs',
                 'started_at': (timezone.now() - timedelta(minutes=10)).isoformat(), 'puroks': [self.far.id]}
         body.update(kw)
-        return self.call(IncidentReportListCreateView, 'post', body)
+        return self.call(IncidentReportListCreateView, 'post', body, user=user)
 
     # ---------- Who handles what ----------
 
-    def test_bfp_handles_fires_and_floods_and_drrmo_the_rest(self):
-        for hazard, bfp in ((self.fire, True), (self.flood, True), (self.landslide, False), (None, False)):
+    def test_bfp_handles_fires_and_drrmo_floods_and_landslides(self):
+        for hazard, bfp in ((self.fire, True), (self.flood, False), (self.landslide, False), (None, False)):
             self.assertEqual(handles(self.bfp, hazard), bfp, hazard)
             self.assertEqual(handles(self.officer, hazard), not bfp, hazard)
-        self.assertTrue(handles(self.bfp, 'FLOOD'))
+        self.assertTrue(handles(self.bfp, 'FIRE'))
+        self.assertFalse(handles(self.bfp, 'FLOOD'))
         self.assertFalse(handles(self.reporter, self.fire))
 
     # ---------- Alerts ----------
 
-    def test_fire_and_flood_alerts_reach_bfp_and_a_landslide_does_not(self):
+    def test_fire_alerts_reach_bfp_and_floods_and_landslides_do_not(self):
         self.assertIn(self.bfp, alert_recipients(self.officer, [self.home], self.fire))
-        self.assertIn(self.bfp, alert_recipients(self.officer, [self.home], self.flood))
+        self.assertNotIn(self.bfp, alert_recipients(self.officer, [self.home], self.flood))
         self.assertNotIn(self.bfp, alert_recipients(self.officer, [self.home], self.landslide))
         self.assertNotIn(self.bfp, alert_recipients(self.officer, [self.home]))
 
@@ -107,28 +108,44 @@ class BfpRoleTests(FireSetupMixin, TestCase):
 
     # ---------- Filing reports ----------
 
-    def test_bfp_files_a_flood_report_for_any_barangay(self):
-        response = self.filing(self.flood)
+    def test_bfp_files_a_fire_report_for_any_barangay(self):
+        response = self.filing(self.fire)
         self.assertEqual(response.status_code, 201, response.data)
         report = IncidentReport.objects.get(pk=response.data['id'])
         self.assertEqual((report.submitted_by, report.barangay, report.status), (self.bfp, self.next, 'Pending'))
 
-    def test_bfp_files_a_landslide_report_for_the_drrmo_to_decide(self):
-        response = self.filing(self.landslide, description='Rocks on the road')
-        self.assertEqual(response.status_code, 201, response.data)
-        report = IncidentReport.objects.get(pk=response.data['id'])
-        # Not a BFP report to decide: no BFP account is told, and BFP can't decide it
-        self.assertFalse(Notification.objects.exists())
-        self.assertEqual(self.call(IncidentReportDecideView, 'post', {'action': 'approve'},
-                                   pk=report.pk).status_code, 403)
-        # The DRRMO decides it
-        self.assertEqual(self.call(IncidentReportDecideView, 'post', {'action': 'reject', 'note': 'Cleared'},
-                                   user=self.officer, pk=report.pk).status_code, 200)
+    def test_bfp_files_no_flood_or_landslide_report(self):
+        for hazard in (self.flood, self.landslide):
+            with self.subTest(hazard=hazard.name):
+                response = self.filing(hazard, description='Water up to the knees')
+                self.assertEqual((response.status_code, response.data), (400, {'hazard_type': BFP_REPORTS_FIRES}))
+        # Nor one with no type, which would dodge the rule
+        response = self.call(IncidentReportListCreateView, 'post', {
+            'barangay': self.next.id, 'description': 'Something happened',
+            'started_at': (timezone.now() - timedelta(minutes=10)).isoformat()})
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(IncidentReport.objects.exists())
+
+    def test_drrmo_files_no_report(self):
+        for hazard in (self.fire, self.flood, self.landslide):
+            with self.subTest(hazard=hazard.name):
+                response = self.filing(hazard, user=self.officer)
+                self.assertEqual((response.status_code, response.data), (403, {'error': REPORT_REFUSED}))
+        self.assertFalse(IncidentReport.objects.exists())
+        # It still reads every report
+        self.assertEqual(self.call(IncidentReportListCreateView, 'get', user=self.officer).status_code, 200)
+
+    def test_barangay_personnel_file_any_type_for_their_barangay(self):
+        for hazard in (self.fire, self.flood, self.landslide):
+            with self.subTest(hazard=hazard.name):
+                response = self.filing(hazard, user=self.reporter, barangay=self.home.id, puroks=[self.near.id])
+                self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(IncidentReport.objects.filter(submitted_by=self.reporter).count(), 3)
 
     def test_a_new_report_is_told_to_the_other_bfp_accounts(self):
-        self.assertEqual(self.filing(self.flood).status_code, 201)
+        self.assertEqual(self.filing(self.fire).status_code, 201)
         notice = Notification.objects.get(recipient=self.other_bfp)
-        self.assertEqual(notice.content, 'New flood report from Barangay Next door (Purok Far). '
+        self.assertEqual(notice.content, 'New fire report from Barangay Next door (Purok Far). '
                                          'It is waiting on your dashboard for a decision.')
         self.assertFalse(Notification.objects.filter(recipient=self.bfp).exists())
 
@@ -141,28 +158,29 @@ class BfpRoleTests(FireSetupMixin, TestCase):
         data = NotificationSerializer(notice).data
         self.assertEqual((data['category'], data['link']), ('report', '/app/dashboard'))
 
-    def test_a_landslide_report_is_not_told_to_bfp(self):
+    def test_a_flood_or_landslide_report_is_not_told_to_bfp(self):
+        tell_bfp_of_report(self.report(self.near, hazard=self.flood))
         tell_bfp_of_report(self.report(self.near, hazard=self.landslide))
         self.assertFalse(Notification.objects.exists())
 
     # ---------- Reading and deciding reports ----------
 
-    def test_bfp_reads_every_fire_and_flood_report_and_only_its_own_landslide_reports(self):
+    def test_bfp_reads_every_fire_report_and_only_its_own_others(self):
         fire = self.report(self.near)
-        flood = self.report(self.near, hazard=self.flood)
-        self.report(self.near, hazard=self.landslide)  # a barangay's: the DRRMO's alone
-        own = self.report(self.near, hazard=self.landslide, submitted_by=self.bfp)
+        self.report(self.near, hazard=self.flood)  # a barangay's: the DRRMO's alone
+        self.report(self.near, hazard=self.landslide)
+        own = self.report(self.near, hazard=self.flood, submitted_by=self.bfp)  # filed before the BFP was fires only
         response = self.call(IncidentReportListCreateView, 'get')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual({r['id'] for r in response.data}, {str(fire.id), str(flood.id), str(own.id)})
+        self.assertEqual({r['id'] for r in response.data}, {str(fire.id), str(own.id)})
 
-    def test_bfp_pushes_a_flood_report_to_the_map(self):
-        report = self.report(self.near, hazard=self.flood)
+    def test_bfp_pushes_a_fire_report_to_the_map(self):
+        report = self.report(self.near)
         self.assertEqual(self.call(IncidentReportDecideView, 'get', pk=report.pk).status_code, 200)
         response = self.call(IncidentReportDecideView, 'post', {'action': 'approve'}, pk=report.pk)
         self.assertEqual(response.status_code, 201, response.data)
         zone = HazardZone.objects.get(pk=response.data['zone']['id'])
-        self.assertEqual((zone.hazard_type, zone.published_by, zone.status), (self.flood, self.bfp, 'Active'))
+        self.assertEqual((zone.hazard_type, zone.published_by, zone.status), (self.fire, self.bfp, 'Active'))
         report.refresh_from_db()
         self.assertEqual((report.status, report.validated_by), ('Validated', self.bfp))
 
@@ -174,46 +192,46 @@ class BfpRoleTests(FireSetupMixin, TestCase):
         report.refresh_from_db()
         self.assertEqual((report.status, report.reviewed_by), ('Rejected', self.bfp))
 
-    def test_bfp_rejects_a_flood_report_with_the_plain_review(self):
-        report = self.report(self.near, hazard=self.flood)
-        response = self.call(IncidentReportReviewView, 'patch', {'status': 'Rejected', 'review_note': 'Dry'},
-                             pk=report.pk)
-        self.assertEqual(response.status_code, 200, response.data)
-
-    def test_bfp_cannot_decide_a_landslide_report(self):
-        report = self.report(self.near, hazard=self.landslide)
-        self.assertEqual(self.call(IncidentReportDecideView, 'get', pk=report.pk).status_code, 403)
-        self.assertEqual(self.call(IncidentReportDecideView, 'post', {'action': 'approve'},
-                                   pk=report.pk).status_code, 403)
-        self.assertEqual(self.call(IncidentReportReviewView, 'patch', {'status': 'Rejected'},
-                                   pk=report.pk).status_code, 403)
-        report.refresh_from_db()
-        self.assertEqual(report.status, 'Pending')
-
-    def test_drrmo_only_assists_on_fire_and_flood_reports(self):
-        for hazard in (self.fire, self.flood):
+    def test_bfp_cannot_decide_a_flood_or_landslide_report(self):
+        for hazard in (self.flood, self.landslide):
             report = self.report(self.near, hazard=hazard)
             with self.subTest(hazard=hazard.name):
-                for body in (None, {'action': 'approve'}, {'action': 'reject', 'note': 'Duplicate'}):
-                    method = 'get' if body is None else 'post'
-                    response = self.call(IncidentReportDecideView, method, body, user=self.officer, pk=report.pk)
-                    self.assertEqual(response.status_code, 403, body)
-                self.assertEqual(response.data['error'],
-                                 'Fire and flood reports are processed by the BFP; the DRRMO assists.')
+                self.assertEqual(self.call(IncidentReportDecideView, 'get', pk=report.pk).status_code, 403)
+                response = self.call(IncidentReportDecideView, 'post', {'action': 'approve'}, pk=report.pk)
+                self.assertEqual((response.status_code, response.data['error']),
+                                 (403, 'Flood, landslide and other reports are processed by the DRRMO.'))
+                self.assertEqual(self.call(IncidentReportReviewView, 'patch', {'status': 'Rejected'},
+                                           pk=report.pk).status_code, 403)
                 report.refresh_from_db()
                 self.assertEqual(report.status, 'Pending')
-        flood = self.report(self.near, hazard=self.flood)
-        self.assertEqual(self.call(IncidentReportReviewView, 'patch', {'status': 'Rejected'},
-                                   user=self.officer, pk=flood.pk).status_code, 403)
-        # It still reads every report
-        listed = {r['id'] for r in self.call(IncidentReportListCreateView, 'get', user=self.officer).data}
-        self.assertIn(str(flood.id), listed)
 
-    def test_drrmo_decides_a_landslide_report(self):
-        report = self.report(self.near, hazard=self.landslide)
+    def test_drrmo_cannot_decide_a_fire_report(self):
+        report = self.report(self.near)
+        for body in (None, {'action': 'approve'}, {'action': 'reject', 'note': 'Duplicate'}):
+            method = 'get' if body is None else 'post'
+            response = self.call(IncidentReportDecideView, method, body, user=self.officer, pk=report.pk)
+            self.assertEqual(response.status_code, 403, body)
+        self.assertEqual(response.data['error'], 'Fire reports are processed by the BFP.')
+        report.refresh_from_db()
+        self.assertEqual(report.status, 'Pending')
+        # It still reads it
+        listed = {r['id'] for r in self.call(IncidentReportListCreateView, 'get', user=self.officer).data}
+        self.assertIn(str(report.id), listed)
+
+    def test_drrmo_decides_flood_and_landslide_reports(self):
+        flood = self.report(self.near, hazard=self.flood)
+        self.assertEqual(self.call(IncidentReportDecideView, 'get', user=self.officer, pk=flood.pk).status_code, 200)
+        response = self.call(IncidentReportDecideView, 'post', {'action': 'approve'}, user=self.officer, pk=flood.pk)
+        self.assertEqual(response.status_code, 201, response.data)
+        zone = HazardZone.objects.get(pk=response.data['zone']['id'])
+        self.assertEqual((zone.hazard_type, zone.published_by), (self.flood, self.officer))
+        slide = self.report(self.near, hazard=self.landslide)
         response = self.call(IncidentReportDecideView, 'post', {'action': 'reject', 'note': 'Cleared'},
-                             user=self.officer, pk=report.pk)
+                             user=self.officer, pk=slide.pk)
         self.assertEqual(response.status_code, 200)
+        other = self.report(self.near, hazard=self.flood)
+        self.assertEqual(self.call(IncidentReportReviewView, 'patch', {'status': 'Rejected', 'review_note': 'Dry'},
+                                   user=self.officer, pk=other.pk).status_code, 200)
 
     def test_barangay_personnel_cannot_decide_a_report(self):
         report = self.report(self.near, hazard=self.flood)
@@ -237,29 +255,23 @@ class BfpRoleTests(FireSetupMixin, TestCase):
         self.assertEqual(self.call(BfpOptionsView, 'get').status_code, 200)
         self.assertEqual(self.call(EventOptionsView, 'get').status_code, 200)
 
-    def test_bfp_resolves_a_flood(self):
-        flood = self.zone(self.near, hazard_type=self.flood)
-        self.assertEqual(self.call(HazardZoneDetailView, 'get', pk=flood.pk).status_code, 200)
-        response = self.call(HazardZoneDetailView, 'patch',
-                             {'status': 'Resolved', 'hazard_subcategory': 'FLASH FLOOD'}, pk=flood.pk)
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(HazardZone.objects.get(pk=flood.pk).status, 'Resolved')
-
     def test_bfp_withdraws_a_fire_published_in_error(self):
         fire = self.fire_zone()
         response = self.call(HazardZoneRetractView, 'post', {'reason': 'Not a fire after all'}, pk=fire.pk)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(HazardZone.objects.get(pk=fire.pk).status, 'Retracted')
 
-    def test_bfp_cannot_close_or_withdraw_a_landslide(self):
-        slide = self.zone(self.near, hazard_type=self.landslide)
-        self.assertEqual(self.call(HazardZoneDetailView, 'get', pk=slide.pk).status_code, 403)
-        self.assertEqual(self.call(HazardZoneDetailView, 'patch',
-                                   {'status': 'Resolved', 'hazard_subcategory': 'LANDSLIDE'},
-                                   pk=slide.pk).status_code, 403)
-        self.assertEqual(self.call(HazardZoneRetractView, 'post', {'reason': 'Not a landslide'},
-                                   pk=slide.pk).status_code, 403)
-        self.assertEqual(HazardZone.objects.get(pk=slide.pk).status, 'Active')
+    def test_bfp_cannot_close_or_withdraw_a_flood_or_landslide(self):
+        for hazard, sub in ((self.flood, 'FLASH FLOOD'), (self.landslide, 'LANDSLIDE')):
+            zone = self.zone(self.near, hazard_type=hazard)
+            with self.subTest(hazard=hazard.name):
+                self.assertEqual(self.call(HazardZoneDetailView, 'get', pk=zone.pk).status_code, 403)
+                self.assertEqual(self.call(HazardZoneDetailView, 'patch',
+                                           {'status': 'Resolved', 'hazard_subcategory': sub},
+                                           pk=zone.pk).status_code, 403)
+                self.assertEqual(self.call(HazardZoneRetractView, 'post', {'reason': 'Not what it seemed'},
+                                           pk=zone.pk).status_code, 403)
+                self.assertEqual(HazardZone.objects.get(pk=zone.pk).status, 'Active')
 
     # ---------- History ----------
 
@@ -267,20 +279,20 @@ class BfpRoleTests(FireSetupMixin, TestCase):
         return HistoricalRecord.objects.create(barangay=self.home, hazard_type=hazard, severity_level='Green',
                                                occurred_at=timezone.now() - timedelta(days=1), **kw)
 
-    def test_bfp_sees_fire_and_flood_figures_and_not_a_landslides(self):
+    def test_bfp_sees_fire_figures_and_not_a_floods_or_landslides(self):
         fire = self.record(self.fire, location_text='12 RIZAL ST', damage_cost=5000)
         flood = self.record(self.flood, location_text='RIVERSIDE')
         slide = self.record(self.landslide, location_text='HILLSIDE')
         self.assertEqual(self.call(HistoricalRecordDetailView, 'get', pk=fire.pk).data['location_text'], '12 RIZAL ST')
-        self.assertEqual(self.call(HistoricalRecordDetailView, 'get', pk=flood.pk).data['location_text'], 'RIVERSIDE')
+        self.assertNotIn('location_text', self.call(HistoricalRecordDetailView, 'get', pk=flood.pk).data)
         self.assertNotIn('location_text', self.call(HistoricalRecordDetailView, 'get', pk=slide.pk).data)
 
-    def test_bfp_exports_fires_and_floods_only_whatever_it_asks_for(self):
+    def test_bfp_exports_fires_only_whatever_it_asks_for(self):
         self.record(self.fire, location_text='THE FIRE')
         self.record(self.flood, location_text='THE FLOOD')
         self.record(self.landslide, location_text='THE SLIDE')
-        cases = (({'file': 'csv'}, {'THE FIRE', 'THE FLOOD'}),
-                 ({'file': 'csv', 'types': 'Flood'}, {'THE FLOOD'}),
+        cases = (({'file': 'csv'}, {'THE FIRE'}),
+                 ({'file': 'csv', 'types': 'Flood'}, set()),
                  ({'file': 'csv', 'types': 'Landslide,Fire'}, {'THE FIRE'}),
                  ({'file': 'csv', 'types': 'Landslide'}, set()))
         for params, expected in cases:
@@ -308,20 +320,16 @@ class BfpRoleTests(FireSetupMixin, TestCase):
         self.assertNotEqual(self.call(ReportPrintedView, 'post', printed).status_code, 403)
         self.assertEqual(self.call(ReportPrintedView, 'post', printed, user=self.reporter).status_code, 403)
 
-    # ---------- The DRRMO assists on live fires and floods ----------
+    # ---------- On live fires the DRRMO only follows ----------
 
-    def test_drrmo_reads_but_cannot_close_or_withdraw_a_fire_or_flood(self):
+    def test_drrmo_reads_but_cannot_close_or_withdraw_a_fire(self):
         fire = self.fire_zone()
-        flood = self.zone(self.near, hazard_type=self.flood)
-        self.assertEqual(self.call(HazardZoneDetailView, 'get', user=self.officer, pk=flood.pk).status_code, 200)
+        self.assertEqual(self.call(HazardZoneDetailView, 'get', user=self.officer, pk=fire.pk).status_code, 200)
         self.assertEqual(self.call(FireCloseView, 'post', OK, user=self.officer, pk=fire.pk).status_code, 403)
-        self.assertEqual(self.call(HazardZoneDetailView, 'patch', {'status': 'Resolved', 'hazard_subcategory':
-                                   'FLASH FLOOD'}, user=self.officer, pk=flood.pk).status_code, 403)
-        for zone in (fire, flood):
-            self.assertEqual(self.call(HazardZoneRetractView, 'post', {'reason': 'Published in error'},
-                                       user=self.officer, pk=zone.pk).status_code, 403)
-            zone.refresh_from_db()
-            self.assertEqual(zone.status, 'Active')
+        self.assertEqual(self.call(HazardZoneRetractView, 'post', {'reason': 'Published in error'},
+                                   user=self.officer, pk=fire.pk).status_code, 403)
+        fire.refresh_from_db()
+        self.assertEqual(fire.status, 'Active')
 
     def test_drrmo_refuses_a_held_extreme_fire_from_the_bfp(self):
         held = self.zone(self.near, severity='Red', status='Awaiting_Approval', published_by=self.bfp)
@@ -333,22 +341,30 @@ class BfpRoleTests(FireSetupMixin, TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(Notification.objects.filter(recipient=self.bfp, content__contains='did not approve').exists())
 
-    def test_drrmo_closes_a_landslide(self):
-        slide = self.zone(self.near, hazard_type=self.landslide)
-        self.assertEqual(self.call(HazardZoneDetailView, 'patch', {'status': 'Resolved', 'hazard_subcategory':
-                                   'LANDSLIDE'}, user=self.officer, pk=slide.pk).status_code, 200)
+    def test_drrmo_closes_floods_and_landslides_and_withdraws_one_in_error(self):
+        for hazard, sub in ((self.flood, 'FLASH FLOOD'), (self.landslide, 'LANDSLIDE')):
+            zone = self.zone(self.near, hazard_type=hazard)
+            with self.subTest(hazard=hazard.name):
+                response = self.call(HazardZoneDetailView, 'patch', {'status': 'Resolved', 'hazard_subcategory': sub},
+                                     user=self.officer, pk=zone.pk)
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(HazardZone.objects.get(pk=zone.pk).status, 'Resolved')
+        flood = self.zone(self.near, hazard_type=self.flood)
+        response = self.call(HazardZoneRetractView, 'post', {'reason': 'Not a flood after all'},
+                             user=self.officer, pk=flood.pk)
+        self.assertEqual(response.status_code, 200, response.data)
 
     # ---------- The reporter's position comes from the account ----------
 
     def test_a_report_takes_the_position_on_the_account(self):
         self.bfp.position = 'Fire Officer II'
         self.bfp.save(update_fields=['position'])
-        response = self.filing(self.flood, position='Someone else')
+        response = self.filing(self.fire, position='Someone else')
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(IncidentReport.objects.get(pk=response.data['id']).position, 'Fire Officer II')
 
     def test_an_account_with_no_position_keeps_the_one_chosen(self):
-        response = self.filing(self.flood, position='Fire Officer I')
+        response = self.filing(self.fire, position='Fire Officer I')
         self.assertEqual(IncidentReport.objects.get(pk=response.data['id']).position, 'Fire Officer I')
 
     def test_the_signed_in_account_carries_its_position(self):

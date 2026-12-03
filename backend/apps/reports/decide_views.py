@@ -1,7 +1,7 @@
 """
 GET/POST /api/reports/incidents/<id>/decide/: the decision on a report,
-the dashboard's "Validate and push": the BFP's for a fire or flood, the
-DRRMO's for any other type. Approving it makes it a live
+the dashboard's "Validate and push": the BFP's for a fire, the DRRMO's
+for any other type (floods, landslides). Approving it makes it a live
 hazard on the map, a pin at each of its puroks; attaching joins it to a
 live one of its type nearby; rejecting it says why. GET is the check shown
 first: the level, who it would alert, and what is live nearby. The rules
@@ -90,7 +90,7 @@ def _link(report, zone, user, note):
 
 
 class IncidentReportDecideView(APIView):
-    # The BFP decides fires and floods, DRRMO and admins every other type
+    # The BFP decides fires, DRRMO and admins every other type
     # (utils/permissions.py handles)
     permission_classes = [IsAuthenticated, IsBFPPersonnel]
 

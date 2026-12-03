@@ -19,6 +19,7 @@ from apps.hazards.views import HazardZoneDetailView
 from apps.reports.models import IncidentReport
 from apps.reports.views import IncidentReportListCreateView
 from tests.fire_setup import FireSetupMixin
+from utils.permissions import REPORT_REFUSED
 from utils.system_settings import get_setting
 
 HAND_LEVELS = "Levels come from the hazard models and can't be changed by hand."
@@ -90,18 +91,22 @@ class ReportBarangayTests(FireSetupMixin, TestCase):
         self.assertFalse(IncidentReport.objects.exists())
         self.assertEqual(self.file(self.reporter, self.home, self.near).status_code, 201)
 
-    def test_drrmo_can_still_file_for_any_barangay(self):
-        self.assertEqual(self.file(self.officer, self.next, self.far).status_code, 201)
+    def test_bfp_files_a_fire_for_any_barangay_and_drrmo_files_none(self):
+        self.assertEqual(self.file(self.firefighter(), self.next, self.far).status_code, 201)
+        response = self.file(self.officer, self.next, self.far)
+        self.assertEqual((response.status_code, response.data), (403, {'error': REPORT_REFUSED}))
+        self.assertEqual(IncidentReport.objects.count(), 1)
 
 
 class NoReopeningTests(FireSetupMixin, TestCase):
     def setUp(self):
         super().setUp()
-        self.bfp = self.firefighter()  # fires and floods are the BFP's to change
+        self.bfp = self.firefighter()
 
     def patch(self, zone, body):
+        """As whoever changes it: the BFP a fire, a DRRMO officer a flood."""
         request = APIRequestFactory().patch('/', body, format='json')
-        force_authenticate(request, user=self.bfp)
+        force_authenticate(request, user=self.bfp if zone.hazard_type == self.fire else self.officer)
         return HazardZoneDetailView.as_view()(request, pk=zone.pk)
 
     def test_a_resolved_hazard_cannot_go_back_on_the_map(self):

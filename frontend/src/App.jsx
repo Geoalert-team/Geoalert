@@ -51,7 +51,7 @@ function AppRoutes() {
 
       {/* Logged-in staff */}
       <Route path="/app/dashboard" element={<Gate><Dashboard /></Gate>} />
-      {/* BFP personnel see the fire and flood records only (HistoricalData.jsx) */}
+      {/* BFP personnel see the fire records only (HistoricalData.jsx) */}
       <Route
         path="/app/history"
         element={

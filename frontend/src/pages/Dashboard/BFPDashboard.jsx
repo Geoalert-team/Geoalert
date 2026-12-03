@@ -25,22 +25,22 @@ function hazardOf(feature) {
 }
 
 /**
- * BFP personnel's dashboard. The BFP files reports of any hazard for any
- * barangay, and handles fire and flood reports: it validates and pushes them
- * to the map or rejects them (the same queue as DRRMO's), and closes or
- * withdraws the fires and floods on the map. A landslide it files goes to
- * the DRRMO, and shows here without the decision buttons. The DRRMO supports it: it can do the same,
- * gives the second approval on an Extreme alert, and keeps landslides. The
- * server holds BFP to fires and floods on every call
- * (backend/utils/permissions.py handles).
+ * BFP personnel's dashboard. The BFP handles fires and nothing else: it
+ * files fire reports for any barangay, validates and pushes fire reports to
+ * the map or rejects them (the same queue as DRRMO's), and closes or
+ * withdraws the fires on the map. Floods and landslides are the DRRMO's,
+ * which also gives the second approval on an Extreme fire alert. An older
+ * flood or landslide report the BFP filed still shows here, without the
+ * decision buttons. The server holds BFP to fires on every call
+ * (backend/utils/permissions.py handles and may_report).
  */
 export default function BFPDashboard() {
   const { user } = useAuth();
-  const [zones, setZones] = useState(null); // active fire and flood features
-  const [reports, setReports] = useState([]); // fire and flood reports
+  const [zones, setZones] = useState(null); // active fire features
+  const [reports, setReports] = useState([]); // fire reports, and any older one of its own
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
-  const [recent, setRecent] = useState(null); // { count, results } of fire and flood records
+  const [recent, setRecent] = useState(null); // { count, results } of fire records
   const [thisYear, setThisYear] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState(null);
@@ -63,7 +63,7 @@ export default function BFPDashboard() {
       hazardsApi.list()
         .then((geo) => setZones((geo.features || []).filter((f) => isBfpHazard(hazardOf(f)))))
         .catch(() => setZones([])),
-      // The server sends BFP the fire and flood reports, and its own of any type
+      // The server sends BFP the fire reports, and its own of any type
       reportsApi.list()
         .then((data) => { setReports(Array.isArray(data) ? data : data.results || []); setFailed(false); })
         .catch(() => { setReports([]); setFailed(true); }),
@@ -92,18 +92,14 @@ export default function BFPDashboard() {
     setToast({
       id: Date.now(),
       tone: 'good',
-      message: isBfpHazard(typeName)
-        ? `${typeName} report is in the list below. Validate and push it to put it on the map.`
-        : `${typeName || 'The'} report was sent to the DRRMO, which decides it. You can follow it in the list below.`,
+      message: `${typeName || 'Fire'} report is in the list below. Validate and push it to put it on the map.`,
     });
     load();
   }
 
-  // The BFP decides fires and floods; its own landslide report is the DRRMO's
+  // The BFP decides fires; an older flood or landslide report of its own is the DRRMO's
   const decides = (r) => isBfpHazard(r.hazard_type_details?.name);
   const waiting = reports.filter((r) => r.status === 'Pending' && decides(r));
-  const fires = (zones || []).filter((f) => hazardOf(f).toLowerCase() === 'fire').length;
-  const floods = (zones || []).length - fires;
   const latest = recent?.results?.[0];
 
   return (
@@ -115,9 +111,9 @@ export default function BFPDashboard() {
             <p className="adm-eyebrow">Bureau of Fire Protection</p>
             <h1>BFP dashboard</h1>
             <p className="adm-lede">
-              File reports of any hazard, and handle the fire and flood reports: validate and push them to the
-              map or reject them, and close them when they are over. The DRRMO assists you and gives the second
-              approval on an Extreme alert; landslide reports are the DRRMO's to decide.
+              File fire reports, and handle every fire report: validate and push it to the map or reject it, and
+              close the fire when it is over. Floods and landslides are the DRRMO's, which also gives the second
+              approval on an Extreme fire alert.
             </p>
           </div>
           <div className="adm-header-side">
@@ -143,9 +139,9 @@ export default function BFPDashboard() {
           <div className="adm-metric">
             <span className="adm-metric-icon adm-metric-amber"><Icon name="flame" size={20} /></span>
             <div className="adm-metric-text">
-              <span className="adm-metric-label">Active fires and floods</span>
+              <span className="adm-metric-label">Active fires</span>
               <span className="adm-metric-value">{zones ? zones.length : '—'}</span>
-              <span className="adm-metric-note">{zones ? `${fires} fire${fires === 1 ? '' : 's'}, ${floods} flood${floods === 1 ? '' : 's'}` : 'Shown on the public map'}</span>
+              <span className="adm-metric-note">Shown on the public map</span>
             </div>
           </div>
           <div className="adm-metric">
@@ -161,7 +157,7 @@ export default function BFPDashboard() {
             <div className="adm-metric-text">
               <span className="adm-metric-label">Filed this year</span>
               <span className="adm-metric-value">{thisYear ?? '—'}</span>
-              <span className="adm-metric-note">Fires and floods in the history since January</span>
+              <span className="adm-metric-note">Fires in the history since January</span>
             </div>
           </div>
           <div className="adm-metric">
@@ -178,9 +174,10 @@ export default function BFPDashboard() {
           <div ref={formRef}>
             <IncidentReportForm
               user={user}
+              types={BFP_HAZARDS}
               positions={BFP_POSITIONS}
               offices={BFP_OFFICES}
-              lede="A hazard your station has seen, in any barangay. A fire or flood goes into the list below for your decision; a landslide goes to the DRRMO."
+              lede="A fire your station has seen, in any barangay. It goes into the list below for your decision. Floods and landslides are reported by the barangays."
               photoHint="A wide shot of how far it reaches and a close one of how bad it is help whoever validates it."
               onSent={sent}
             />
@@ -193,8 +190,8 @@ export default function BFPDashboard() {
           loading={loading}
           failed={failed}
           onChanged={load}
-          title="Fire and flood reports"
-          lede="From barangays and the BFP, as soon as they are sent. Validate and push one to put it on the map and alert the barangays, attach it to one already live, or reject it. A landslide report you filed is listed too; the DRRMO decides it."
+          title="Fire reports"
+          lede="From barangays and the BFP, as soon as they are sent. Validate and push one to put it on the map and alert the barangays, attach it to one already live, or reject it. An older flood or landslide report you filed is listed too; the DRRMO decides it."
           canDecide={decides}
           otherNote={() => 'Sent to the DRRMO, which decides it.'}
         />
@@ -204,7 +201,7 @@ export default function BFPDashboard() {
         <section className="adm-card adm-card-flush">
           <div className="drm-section-head">
             <div>
-              <h2>Recent fires and floods</h2>
+              <h2>Recent fires</h2>
               <p>
                 The latest in the history, with the figures they were closed with.{' '}
                 <Link to="/app/history">See every record</Link>
@@ -215,7 +212,7 @@ export default function BFPDashboard() {
             {recent === null ? (
               <p className="db-hint">Loading…</p>
             ) : recent.results.length === 0 ? (
-              <p className="db-empty">No fires or floods are on record yet.</p>
+              <p className="db-empty">No fires are on record yet.</p>
             ) : (
               <div className="db-list">
                 {recent.results.map((r) => (

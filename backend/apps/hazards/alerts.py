@@ -157,7 +157,7 @@ def alert_recipients(publisher, barangays, hazard_type=None):
     one set, excluding them would silently stop their alerts, which is a worse
     failure than one extra notification.
 
-    BFP personnel get every fire and flood city-wide and nothing else, so
+    BFP personnel get every fire city-wide and nothing else, so
     hazard_type (a HazardType or its name) decides whether they are in.
     """
     users = User.objects.filter(is_active=True)
@@ -205,7 +205,7 @@ def notify(users, content, zone=None, category=Notification.HAZARD, alarm=''):
 
 def tell_bfp_of_report(report):
     """
-    A new fire or flood report, to every BFP account but the one who filed
+    A new fire report, to every BFP account but the one who filed
     it, as soon as it is sent: the BFP decides it. The alert proper goes out
     once it is validated and put on the map. Other types are the DRRMO's.
     """

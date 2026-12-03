@@ -251,9 +251,9 @@ class HazardZoneDetailView(APIView):
                                     description untouched
     A 400 for bad figures is {field: message}.
 
-    Changing a zone: BFP personnel a fire or a flood, DRRMO officers and
-    admins any other type (utils/permissions.py handles). Reading one: also
-    DRRMO officers and admins, who assist on fires and floods.
+    Changing a zone: BFP personnel a fire, DRRMO officers and admins any
+    other type (utils/permissions.py handles). Reading one: also DRRMO
+    officers and admins, who follow the fires.
     """
     permission_classes = [IsAuthenticated, IsBFPPersonnel]
 
@@ -476,8 +476,8 @@ class HazardZoneRetractView(APIView):
         {"reason": "why it was withdrawn"}
 
     Withdraws a hazard zone that was published in error, while it is still
-    Active: BFP personnel a fire or a flood, DRRMO officers and admins any
-    other type. An Extreme alert still held for approval is withdrawn by
+    Active: BFP personnel a fire, DRRMO officers and admins any other
+    type. An Extreme alert still held for approval is withdrawn by
     whoever published it, or refused here by the second officer, a DRRMO
     officer or admin, whatever its type: that check is the DRRMO's support.
 

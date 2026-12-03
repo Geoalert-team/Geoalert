@@ -59,9 +59,9 @@ class FireSetupMixin:
 
     def firefighter(self, name='firefighter'):
         """
-        A BFP account, who decides and closes fires and floods (the DRRMO only
-        assists on those). Made only by the tests that act as one, since a BFP
-        account also receives every fire and flood alert.
+        A BFP account, who decides and closes fires (floods and landslides
+        are the DRRMO's). Made only by the tests that act as one, since a BFP
+        account also receives every fire alert.
         """
         role, _ = Role.objects.get_or_create(name='BFP_Personnel')
         return User.objects.create_user(email=f'{name}@test.ph', password='x', full_name=name.title(), role=role)

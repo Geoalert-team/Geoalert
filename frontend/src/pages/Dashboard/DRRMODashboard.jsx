@@ -17,7 +17,7 @@ import '../css/DRRMODashboard.css';
 const typeOf = (r) => r.hazard_type_details?.name || '';
 
 export default function DRRMODashboard() {
-  // On fires and floods the DRRMO assists; the BFP decides them (utils/roles.js)
+  // The DRRMO decides floods and landslides; fires are the BFP's (utils/roles.js)
   const { canHandle } = useAuth();
   const [hazards, setHazards] = useState(null);
   const [reports, setReports] = useState([]);
@@ -81,9 +81,9 @@ export default function DRRMODashboard() {
             <p className="adm-eyebrow">Disaster Risk Reduction and Management Office</p>
             <h1>DRRMO dashboard</h1>
             <p className="adm-lede">
-              Every incident report and active hazard zone. The BFP processes fire and flood reports and the
-              DRRMO assists: you follow them and give the second approval on an Extreme alert. You decide
-              landslide reports.
+              Every incident report and active hazard zone. You validate or reject flood and landslide reports and
+              close those hazards. Fire reports are the BFP's: you follow them and give the second approval on an
+              Extreme alert.
             </p>
           </div>
           <div className="adm-header-side">
@@ -105,7 +105,7 @@ export default function DRRMODashboard() {
               <span className="adm-metric-value">{loading ? '—' : pending.length}</span>
               <span className="adm-metric-note">
                 {pending.length ? `Oldest waiting ${timeAgo(oldestPending).toLowerCase()}` : 'All caught up'}
-                {withBfp > 0 ? ` · ${withBfp} fire and flood with the BFP` : ''}
+                {withBfp > 0 ? ` · ${withBfp} fire${withBfp === 1 ? '' : 's'} with the BFP` : ''}
               </span>
             </div>
           </div>
@@ -143,9 +143,9 @@ export default function DRRMODashboard() {
           loading={loading}
           failed={failed}
           onChanged={load}
-          lede="From barangay and BFP personnel. You validate or reject landslide reports; fire and flood reports are listed so you can follow them, and the BFP decides them."
+          lede="From barangay and BFP personnel. You validate or reject flood and landslide reports; fire reports are listed so you can follow them, and the BFP decides them."
           canDecide={(r) => canHandle(typeOf(r))}
-          otherNote={() => 'With the BFP, which decides it. The DRRMO assists.'}
+          otherNote={() => 'With the BFP, which decides it.'}
         />
 
         <ActiveZonesCard onResolved={load} />

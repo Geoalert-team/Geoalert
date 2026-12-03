@@ -17,7 +17,7 @@ import '../css/BarangayDashboard.css';
 const REPORT_TABS = ['All', 'Pending', 'Validated', 'Rejected'];
 const TAB_LABEL = { All: 'All', Pending: 'Awaiting review', Validated: 'Validated', Rejected: 'Rejected' };
 
-// Who reviews a report: the BFP a fire or flood, the DRRMO any other type
+// Who reviews a report: the BFP a fire, the DRRMO any other type (floods, landslides)
 function reviewerOf(typeName) {
   return isBfpHazard(typeName) ? 'BFP' : 'DRRMO';
 }
@@ -97,8 +97,8 @@ export default function BarangayDashboard() {
             <p className="adm-eyebrow">{assignedName ? `Barangay ${assignedName}` : 'Barangay personnel'}</p>
             <h1>Barangay dashboard</h1>
             <p className="adm-lede">
-              Report incidents in your barangay and follow their review. The BFP reviews fire and flood
-              reports; the DRRMO reviews the rest and supports the BFP.
+              Report incidents in your barangay and follow their review. The BFP reviews fire reports; the
+              DRRMO reviews floods, landslides and the rest.
             </p>
           </div>
           <div className="adm-header-side">
@@ -147,7 +147,7 @@ export default function BarangayDashboard() {
           {/* ---------- Submit form ---------- */}
           <IncidentReportForm
             user={user}
-            lede="Fire and flood reports go to the BFP; other hazards to the DRRMO."
+            lede="Fire reports go to the BFP; floods, landslides and other hazards to the DRRMO."
             photoHint="Pictures of what you can see help the BFP or DRRMO judge this faster — a wide shot of how far it reaches and a close one of how bad it is."
             onSent={sent}
           />

@@ -27,12 +27,12 @@ function zoneType(props) {
  * Props:
  *   onResolved()  optional — called after a successful resolve so the
  *                 parent dashboard can refresh its own counters
- *   types         hazard type names to list, e.g. the BFP's ['Fire', 'Flood'];
+ *   types         hazard type names to list, e.g. the BFP's ['Fire'];
  *                 left out, every type with DRRMO's totals and withdrawn list
  *
  * Resolve and Withdraw show only on the zones this account processes
- * (utils/roles.js): on a fire or flood the DRRMO only assists, so its card
- * lists them without the buttons.
+ * (utils/roles.js): a fire is the BFP's, so the DRRMO's card lists it
+ * without the buttons.
  */
 export default function ActiveZonesCard({ onResolved, types = null }) {
   // Without a signed-in account (a test, say) every zone keeps its buttons
@@ -108,9 +108,9 @@ export default function ActiveZonesCard({ onResolved, types = null }) {
   }
 
   const filterTypes = only || ['flood', 'fire', 'landslide'];
-  // One type: "fire"; several of the BFP's: "hazard"; every type: "zone"
+  // One type: "fire"; several: "hazard"; every type: "zone"
   const noun = only?.length === 1 ? only[0] : only ? 'hazard' : 'zone';
-  const title = only?.length === 1 ? `Active ${noun}s` : only ? 'Active fires and floods' : 'Active hazard zones';
+  const title = only?.length === 1 ? `Active ${noun}s` : only ? 'Active hazards' : 'Active hazard zones';
   const query = filter.trim().toLocaleLowerCase();
   const filteredZones = zones.filter((z) => {
     const matchesType = hazardFilter === 'all' || zoneType(z).toLocaleLowerCase().includes(hazardFilter);

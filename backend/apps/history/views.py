@@ -145,7 +145,7 @@ class HistoricalRecordDetailView(APIView):
     GET /api/history/<id>/
     Returns a single historical record. Public access, opened from the
     map's past hazards; DRRMO staff also get STAFF_ONLY_FIELDS, and BFP
-    personnel get them on a fire or a flood.
+    personnel get them on a fire.
     """
     permission_classes = [AllowAny]
 
@@ -625,10 +625,10 @@ class HistoryExportView(APIView):
     """
     GET /api/history/export/?file=xlsx|csv&types=Fire,Flood
     The records in the BFP fire log's columns A-W (apps/history/export.py),
-    newest first. DRRMO staff only, and BFP personnel for fires and floods:
+    newest first. DRRMO staff only, and BFP personnel for fires:
     the log has the exact address and the damage. Takes the list's barangay,
     purok and date filters; ?types are hazard type names, every type when
-    left out (for BFP, only fires and floods whatever is asked). A file that
+    left out (for BFP, only fires whatever is asked). A file that
     leaves the system, so it is logged, as the report prints are.
     """
     permission_classes = [IsAuthenticated, IsBFPPersonnel]
@@ -649,7 +649,7 @@ class HistoryExportView(APIView):
             return error
         types = _type_names(request)
         if is_bfp(request.user):
-            # Fire and Flood as the BFP's own, narrowed to what was asked
+            # The BFP's own types (fire), narrowed to what was asked
             asked = {type_key(t) for t in types}
             types = [t.capitalize() for t in BFP_HAZARDS if not asked or t in asked]
             if not types:  # only other types asked for: none of them is BFP's

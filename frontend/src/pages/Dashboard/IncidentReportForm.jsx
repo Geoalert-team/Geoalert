@@ -108,8 +108,8 @@ function emptyForm(user) {
  * Props:
  *   user           the signed-in account; its assigned barangay, if any,
  *                  is locked in, otherwise the reporter picks one
- *   types          hazard type names offered, e.g. the BFP's ['Fire', 'Flood'];
- *                  left out, every type
+ *   types          hazard type names offered, e.g. the BFP's ['Fire'] (one
+ *                  is chosen already); left out, every type
  *   positions, offices   the choices for "Your details"
  *   lede, submitLabel, photoHint   the words around the form
  *   onSent(typeName)     after a report is saved, with its hazard type's name
@@ -183,6 +183,14 @@ export default function IncidentReportForm({
       position: f.position || user.position || '',
     }));
   }, [user]);
+
+  // A form offering one type (the BFP's, fires) has it chosen already,
+  // also again after a report is sent and the form starts over
+  useEffect(() => {
+    if (hazardTypes.length === 1 && !form.hazard_type) {
+      setForm((f) => withHazardType(f, String(hazardTypes[0].id)));
+    }
+  }, [hazardTypes, form.hazard_type]);
 
   function set(field, value) {
     setForm((f) => ({ ...f, [field]: value }));

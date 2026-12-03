@@ -28,7 +28,7 @@ NO_MODEL_LEVEL = 'The fire model has no level for these puroks right now, so the
 class FireDecideViewTests(FireSetupMixin, TestCase):
     def setUp(self):
         super().setUp()
-        # The BFP decides fires and floods; the DRRMO officers give the second approval
+        # The BFP decides fires, the DRRMO officers floods; they also give a fire's second approval
         self.bfp = self.firefighter()
         self.bfp2 = self.firefighter('firefighter2')
 
@@ -56,11 +56,12 @@ class FireDecideViewTests(FireSetupMixin, TestCase):
                                                    occurred_at=timezone.now() - timedelta(days=40 * (i + 1)))
             past.puroks.add(self.near)
         report = self.report(self.near, hazard=self.flood)
-        check = self.decide(report).data
+        check = self.decide(report, user=self.officer).data
         self.assertEqual((check['error'], check['level']), (None, 'Orange'))
-        # The quick check says who it reaches before anything is sent
-        self.assertEqual((check['affected_barangays'], check['recipients']), (['Home'], 4))
-        response = self.decide(report, {'action': 'approve'})
+        # The quick check says who it reaches before anything is sent: the
+        # reporter and the other officer, not the BFP
+        self.assertEqual((check['affected_barangays'], check['recipients']), (['Home'], 2))
+        response = self.decide(report, {'action': 'approve'}, user=self.officer)
         self.assertEqual(response.status_code, 201)
         zone = HazardZone.objects.get(pk=response.data['zone']['id'])
         self.assertEqual((zone.hazard_type, zone.severity, zone.status), (self.flood, 'Orange', 'Active'))
@@ -75,7 +76,7 @@ class FireDecideViewTests(FireSetupMixin, TestCase):
         zone = self.zone(self.near, hazard_type=self.flood, severity='Green')
         report = self.report(self.near, hazard=self.flood)
         before = set(Notification.objects.values_list('id', flat=True))
-        response = self.decide(report, {'action': 'attach', 'zone': str(zone.id)})
+        response = self.decide(report, {'action': 'attach', 'zone': str(zone.id)}, user=self.officer)
         self.assertEqual(response.status_code, 200)
         zone.refresh_from_db()
         self.assertEqual(zone.severity, 'Orange')
@@ -143,7 +144,7 @@ class FireDecideViewTests(FireSetupMixin, TestCase):
                                                occurred_at=timezone.now() - timedelta(days=40))
         past.puroks.add(self.near)
         with model_files({self.near: 0.08}):  # a fire level never sets a flood's
-            check = self.decide(self.report(self.near, hazard=self.flood)).data
+            check = self.decide(self.report(self.near, hazard=self.flood), user=self.officer).data
         self.assertEqual((check['level'], check['level_basis'], check['level_reason']), ('Green', 'history', None))
 
     def test_a_report_is_decided_once(self):

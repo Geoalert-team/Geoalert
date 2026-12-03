@@ -45,7 +45,7 @@ const PAGE_SIZE = 10;
  * are in Trend Analysis, which reads the same records.
  * DRRMO staff can export the filtered records in the BFP fire log's columns
  * (HistoryExport), picking the hazard types to include. BFP personnel see
- * and export the fires and floods they handle; the server holds them to those.
+ * and export the fires they handle; the server holds them to those.
  * DRRMO staff can also import the BFP fire log or the flood and landslide
  * log (HistoryImport).
  */
@@ -53,7 +53,7 @@ export default function HistoricalData() {
   const auth = useAuth();
   const canExport = Boolean(auth?.canPublish || auth?.canCloseFires);
   const canImport = Boolean(auth?.canPublish);
-  // BFP personnel see the fires and floods they handle (utils/roles.js)
+  // BFP personnel see the fires they handle (utils/roles.js)
   const bfpOnly = isBfp(auth?.user);
   const [records, setRecords] = useState([]);
   const [barangays, setBarangays] = useState([]);
@@ -134,7 +134,7 @@ export default function HistoricalData() {
 
   useEffect(() => {
     let cancelled = false;
-    // BFP's "Fire and flood" tab asks for both; a type tab for that type
+    // For BFP, every type it handles (fires); a type tab for that type
     const params = hazardId
       ? { ...filters, hazard_type: hazardId }
       : bfpOnly ? { ...filters, types: BFP_HAZARDS.join(',') } : filters;
@@ -153,8 +153,9 @@ export default function HistoricalData() {
   const pageCount = Math.max(1, Math.ceil(records.length / PAGE_SIZE));
   const pageRecords = records.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const hazardTabs = [
-    { id: '', name: bfpOnly ? 'Fire and flood' : 'All types' },
+  // BFP personnel see one type, fires, so there is nothing to pick between
+  const hazardTabs = bfpOnly && hazardTypes.length <= 1 ? [] : [
+    { id: '', name: 'All types' },
     ...hazardTypes.map((t) => ({ id: t.id, name: t.name })),
   ];
 
@@ -163,9 +164,9 @@ export default function HistoricalData() {
       <PublicNavbar />
       <div className="db-wrap">
         <div className="db-header">
-          <h1>{bfpOnly ? 'Fire and flood records' : 'Historical records'}</h1>
+          <h1>{bfpOnly ? 'Fire records' : 'Historical records'}</h1>
           {bfpOnly ? (
-            <p>Archived fires and floods in Talisay City, each fire with the BFP figures it was closed with.</p>
+            <p>Archived fires in Talisay City, each with the BFP figures it was closed with.</p>
           ) : (
             <p>
               Every recorded fire, flood and landslide in Talisay City. Filter by hazard, barangay and date, or

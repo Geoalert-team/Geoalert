@@ -296,9 +296,9 @@ export default function HazardPanel({
   const others = item ? stack.filter((h) => h.id !== item.id) : [];
   const worst = stack[0]; // the stack is sorted most serious first
 
-  // Closing out a live hazard: BFP personnel a fire or a flood, DRRMO/Admin
-  // any other type (utils/roles.js); on a fire or flood the DRRMO assists and
-  // keeps the delivery receipts. A fire is resolved with the BFP figures.
+  // Closing out a live hazard: BFP personnel a fire, DRRMO/Admin any other
+  // type (utils/roles.js); on a fire the DRRMO follows it and keeps the
+  // delivery receipts. A fire is resolved with the BFP figures.
   const isFire = (item?.type || '').toLowerCase() === 'fire';
   const live = Boolean(item) && (item.status || 'Active') === 'Active';
   const canResolve = live && Boolean(canHandle?.(item?.type));

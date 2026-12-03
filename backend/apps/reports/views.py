@@ -20,7 +20,8 @@ from apps.reports.serializers import (
     IncidentReportCreateSerializer,
     IncidentReportReviewSerializer,
 )
-from utils.permissions import BFP_HAZARDS, BFP_ROLE, IsBarangayPersonnel, IsBFPPersonnel, handles, refused_text
+from utils.permissions import (BFP_HAZARDS, BFP_REPORTS_FIRES, BFP_ROLE, REPORT_REFUSED, IsBarangayPersonnel,
+                               IsBFPPersonnel, handles, may_report, refused_text)
 from apps.hazards.alerts import tell_bfp_of_report
 
 
@@ -229,13 +230,13 @@ class IncidentReportListCreateView(APIView):
     GET  /api/reports/incidents/   → List reports
          Barangay Personnel see only their own submissions.
          DRRMO Officer / System Admin see all submissions.
-         BFP Personnel see every fire and flood report, which they
-         decide, as soon as it is sent, and every report they filed
-         themselves (a landslide one is the DRRMO's to decide).
+         BFP Personnel see every fire report, which they decide, as
+         soon as it is sent, and any older report they filed themselves.
          ?hazard_zone=<id> narrows to the reports linked to that zone.
     POST /api/reports/incidents/   → Submit a new report
-         Barangay Personnel for their barangay; BFP Personnel any type
-         in any barangay.
+         Barangay Personnel any type, for their barangay; BFP Personnel
+         fires, in any barangay; System Admin any. DRRMO Officers don't
+         file reports (utils/permissions.py may_report).
     """
     permission_classes = [IsAuthenticated, IsBarangayPersonnel | IsBFPPersonnel]
 
@@ -293,6 +294,8 @@ class IncidentReportListCreateView(APIView):
         )
 
     def post(self, request):
+        if not may_report(request.user):
+            return Response({'error': REPORT_REFUSED}, status=status.HTTP_403_FORBIDDEN)
         # request.data covers both JSON and multipart/form-data, so a report
         # with photos and one without arrive through the same path. DRF's
         # MultiPartParser is on by default; nothing here needs to know which
@@ -300,13 +303,16 @@ class IncidentReportListCreateView(APIView):
         serializer = IncidentReportCreateSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        # The BFP files fires only, so not one with no type either; the other
+        # types come from the barangays
+        if not may_report(request.user, serializer.validated_data.get('hazard_type') or ''):
+            return Response({'hazard_type': BFP_REPORTS_FIRES}, status=status.HTTP_400_BAD_REQUEST)
 
         # Barangay personnel speak for their own barangay only: a report filed
         # for another one would alert, and be counted against, a place they
         # don't represent. An older account with no barangay set is let
         # through, as alert routing already does for such accounts.
-        # BFP personnel report any hazard anywhere in the city; they decide
-        # the fires and floods, and a landslide goes to the DRRMO
+        # BFP personnel report a fire anywhere in the city, and decide it
         own = request.user.assigned_barangay
         chosen = serializer.validated_data.get('barangay')
         if (request.user.role and request.user.role.name == 'Barangay_Personnel'
@@ -332,8 +338,8 @@ class IncidentReportListCreateView(APIView):
             f'{getattr(report.barangay, "name", "no barangay")}, {report.photos.count()} photo(s)',
         )
 
-        # The BFP hears of a fire or flood as soon as it is reported: it is
-        # theirs to decide (tell_bfp_of_report skips other types)
+        # The BFP hears of a fire as soon as it is reported: it is theirs to
+        # decide (tell_bfp_of_report skips other types)
         tell_bfp_of_report(report)
 
         return Response(
@@ -345,7 +351,8 @@ class IncidentReportListCreateView(APIView):
 class IncidentReportReviewView(APIView):
     """
     PATCH /api/reports/incidents/<id>/review/
-    BFP Personnel for a flood; DRRMO Officer / System Admin any other type.
+    DRRMO Officer / System Admin, for any type but fire: a fire report is
+    decided by the BFP through .../decide/ (apps/reports/decide_views.py).
     Body: { "status": "Validated" | "Rejected", "review_note": "..." }
     """
     permission_classes = [IsAuthenticated, IsBFPPersonnel]

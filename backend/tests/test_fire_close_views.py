@@ -34,12 +34,12 @@ class FireCloseViewTests(FireSetupMixin, TestCase):
 
     def setUp(self):
         super().setUp()
-        self.bfp = self.firefighter()  # the BFP closes fires and resolves floods
+        self.bfp = self.firefighter()  # the BFP closes fires; floods are the DRRMO's
 
-    def call(self, view, method, zone=None, body=None):
+    def call(self, view, method, zone=None, body=None, user=None):
         factory = APIRequestFactory()
         request = getattr(factory, method)('/', body or {}, format='json') if method != 'get' else factory.get('/')
-        force_authenticate(request, user=self.bfp)
+        force_authenticate(request, user=user or self.bfp)
         return view.as_view()(request, **({'pk': zone.pk} if zone else {}))
 
     def post(self, zone, action, body):
@@ -92,6 +92,6 @@ class FireCloseViewTests(FireSetupMixin, TestCase):
         fire = self.fire_zone(self.near)
         flood = self.zone(self.near, hazard_type=self.flood)
         self.assertEqual(self.call(HazardZoneDetailView, 'patch', fire, {'status': 'Resolved'}).status_code, 400)
-        self.assertEqual(self.call(HazardZoneDetailView, 'patch', flood,
-                                   {'status': 'Resolved', 'hazard_subcategory': 'RIVER OVERFLOW'}).status_code, 200)
+        self.assertEqual(self.call(HazardZoneDetailView, 'patch', flood, {'status': 'Resolved',
+                                   'hazard_subcategory': 'RIVER OVERFLOW'}, user=self.officer).status_code, 200)
 

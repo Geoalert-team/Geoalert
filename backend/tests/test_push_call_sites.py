@@ -37,7 +37,7 @@ class PushCallSiteTests(FireSetupMixin, TestCase):
         patcher = mock.patch('apps.push.outbox.webpush')
         patcher.start()
         self.addCleanup(patcher.stop)
-        # DRRMO officers can't act on fires and floods (the BFP does)
+        # DRRMO officers can't act on fires (the BFP does)
         self.landslide = HazardType.objects.create(name='Landslide', logo_class='landslide', is_active=True)
 
     def send(self, view, method, body, user, **kwargs):
@@ -103,7 +103,7 @@ class PushCallSiteTests(FireSetupMixin, TestCase):
         zone = self.zone(self.near, hazard_type=self.flood, severity='Green')
         report = self.report(self.near, hazard=self.flood)
         response = self.send(IncidentReportDecideView, 'post', {'action': 'attach', 'zone': str(zone.id)},
-                             self.firefighter(), pk=report.pk)
+                             self.officer, pk=report.pk)
         self.assertEqual(response.status_code, 200)
         msg = self.only('alert')
         self.assertEqual(msg.payload['alarm']['sound'], 'Orange')
