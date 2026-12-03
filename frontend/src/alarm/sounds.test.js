@@ -1,4 +1,4 @@
-import { createSoundPlayer, loudest, SOUND_ORDER, SIREN_MAX_MS } from './sounds';
+import { createSoundPlayer, loudest, soundLength, SOUND_ORDER, ALARM_MAX_MS } from './sounds';
 
 function makeFake(initial = 'suspended') {
   class FakeAudioContext {
@@ -52,7 +52,7 @@ test('blocked while suspended, ready after unlock', async () => {
   expect(player.state()).toBe('ready');
 });
 
-test('Red keeps playing up to 60 s and stop ends it', async () => {
+test('an alert keeps sounding up to 3 minutes, and stop ends it sooner', async () => {
   jest.useFakeTimers();
   const Fake = makeFake('running');
   const player = createSoundPlayer({ AudioContextClass: Fake });
@@ -61,33 +61,55 @@ test('Red keeps playing up to 60 s and stop ends it', async () => {
   let cappedDone = false;
   capped.done.then(() => { cappedDone = true; });
   expect(Fake.last.oscillators.length).toBeGreaterThan(0);
-  await advance(SIREN_MAX_MS - 1);
+  await advance(ALARM_MAX_MS - 1);
   expect(cappedDone).toBe(false);
   await advance(1);
   expect(cappedDone).toBe(true);
 
-  const stopped = player.play('Red');
-  let stoppedDone = false;
-  stopped.done.then(() => { stoppedDone = true; });
-  await advance(5000);
-  expect(stoppedDone).toBe(false);
-  stopped.stop();
-  await advance(0);
-  expect(stoppedDone).toBe(true);
-  expect(Fake.last.oscillators[Fake.last.oscillators.length - 1].stop).toHaveBeenCalled();
+  for (const sound of ['Red', 'Orange', 'Green']) {
+    const stopped = player.play(sound);
+    let stoppedDone = false;
+    stopped.done.then(() => { stoppedDone = true; });
+    await advance(60000);
+    expect(stoppedDone).toBe(false);
+    stopped.stop();
+    await advance(0);
+    expect(stoppedDone).toBe(true);
+    expect(Fake.last.oscillators[Fake.last.oscillators.length - 1].stop).toHaveBeenCalled();
+  }
 });
 
-test('Orange lasts about 5 s, Green about 1 s', async () => {
+test('Moderate and Low repeat their round with a pause; the all clear plays once', async () => {
+  // Orange: 5 s of beeps then 2 s quiet; Green: a 1 s chime then 2 s quiet
+  expect(soundLength('Red')).toEqual({ rounds: 150, ms: ALARM_MAX_MS });
+  expect(soundLength('Orange')).toEqual({ rounds: 26, ms: 26 * 5000 + 25 * 2000 });
+  expect(soundLength('Green')).toEqual({ rounds: 60, ms: 60 * 1000 + 59 * 2000 });
+  expect(soundLength('clear')).toEqual({ rounds: 1, ms: 1200 });
+  ['Red', 'Orange', 'Green'].forEach((s) => expect(soundLength(s).ms).toBeLessThanOrEqual(ALARM_MAX_MS));
+
+  // Every round is scheduled on the oscillator: Green sets its pitch once a round
+  const Fake = makeFake('running');
+  const player = createSoundPlayer({ AudioContextClass: Fake });
+  player.play('Green').stop();
+  expect(Fake.last.oscillators[0].frequency.setValueAtTime).toHaveBeenCalledTimes(60);
+  expect(Fake.last.oscillators[0].stop).toHaveBeenCalledWith(178);
+});
+
+test('once plays a single round: the chime that turning the sound on gives', async () => {
   jest.useFakeTimers();
   const player = createSoundPlayer({ AudioContextClass: makeFake('running') });
-  for (const [sound, ms] of [['Orange', 5000], ['Green', 1000], ['clear', 1200]]) {
+  for (const [sound, ms] of [['Green', 1000], ['Orange', 5000], ['Red', 1200], ['clear', 1200]]) {
     let done = false;
-    player.play(sound).done.then(() => { done = true; });
+    player.play(sound, { once: true }).done.then(() => { done = true; });
     await advance(ms - 1);
     expect(done).toBe(false);
-    await advance(ms);
+    await advance(1);
     expect(done).toBe(true);
   }
+  let clearDone = false;
+  player.play('clear').done.then(() => { clearDone = true; });
+  await advance(1200);
+  expect(clearDone).toBe(true);
 });
 
 test('loudest picks Red over Orange over Green over clear', () => {

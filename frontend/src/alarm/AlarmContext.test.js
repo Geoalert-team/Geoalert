@@ -131,7 +131,7 @@ test('turning on plays a test chime and seeds the current keys so they never rin
   await act(async () => { button(el, 'Turn on').click(); });
   expect(player.unlock).toHaveBeenCalled();
   expect(player.play).toHaveBeenCalledTimes(1);
-  expect(player.play).toHaveBeenCalledWith('Green');
+  expect(player.play).toHaveBeenCalledWith('Green', { once: true });
   expect(hasRung('z9:Red')).toBe(true);
   expect(hasRung('z8:clear')).toBe(true);
   expect(window.localStorage.getItem(SOUND_KEY)).toBe('on');

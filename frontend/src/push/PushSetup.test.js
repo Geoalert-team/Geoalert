@@ -220,6 +220,24 @@ test('staff turn on without picks', async () => {
   expect(client.turnOnPush).toHaveBeenCalledWith(null);
 });
 
+test('staff and residents both get the louder-sound steps; a blocked browser does not', async () => {
+  const louder = 'press and hold a GeoAlert notification, tap Settings, then set Sound to a loud ringtone';
+  client.currentSubscription.mockResolvedValue(SUB);
+  client.serverStatus.mockResolvedValue(STAFF_SAVED);
+  const staff = await render({ audience: 'staff' });
+  await click(button(staff, 'Manage'));
+  expect(staff.textContent).toContain(louder);
+
+  const resident = await render({ audience: 'resident' });
+  await click(button(resident, 'Set up'));
+  expect(resident.textContent).toContain(louder);
+
+  client.pushSupport.mockReturnValue('in-app-browser');
+  const inApp = await render({ audience: 'staff' });
+  await click(button(inApp, 'Turn on'));
+  expect(inApp.textContent).not.toContain(louder);
+});
+
 test('test alert shows the close-the-browser message', async () => {
   client.currentSubscription.mockResolvedValue(SUB);
   client.serverStatus.mockResolvedValue(STAFF_SAVED);

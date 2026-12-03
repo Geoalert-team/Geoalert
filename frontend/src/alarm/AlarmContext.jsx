@@ -241,7 +241,8 @@ export function AlarmProvider({ children, player: injected, channelName = "geoal
     soundOnRef.current = true;
     setSoundOn(true);
     refreshAudio();
-    player.play("Green");
+    // One chime to show it works; alerts themselves repeat until Stop
+    player.play("Green", { once: true });
   }, [player, refreshAudio]);
 
   const turnOff = useCallback(() => {

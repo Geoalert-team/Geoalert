@@ -319,8 +319,11 @@ export default function PushSetup({ audience, alerts = [] }) {
             </div>
           )}
 
-          {resident && support === "supported" && !denied && (
-            <p className="push-tip">Louder sound on Android: Settings &gt; Notifications &gt; Chrome &gt; GeoAlert</p>
+          {support === "supported" && !denied && (
+            <p className="push-tip">
+              A closed site can only sound the phone's normal notification tone. For a louder one on
+              Android: press and hold a GeoAlert notification, tap Settings, then set Sound to a loud ringtone.
+            </p>
           )}
           <p className="push-message" role="status">{message}</p>
         </div>
