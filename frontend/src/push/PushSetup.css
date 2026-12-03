@@ -20,6 +20,11 @@
    clipped bottom and can't be reached */
 .nb-panel .push-setup { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
 .nb-panel .push-setup > .push-row { flex-shrink: 0; }
+/* ...and the notification list under it gives up its height first. Shrinking
+   is shared out by height, so a long list (a dozen notifications) squeezed the
+   setup to a few pixels and its row showed through the tabs below it. Now the
+   setup only shrinks, and scrolls, once the list has no height left to give. */
+.nb-panel .nb-body { flex-shrink: 1000; }
 .push-view { min-height: 0; }
 
 .push-group { margin: 0 0 10px; padding: 0; border: 0; min-width: 0; }
