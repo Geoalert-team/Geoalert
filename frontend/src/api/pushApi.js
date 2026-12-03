@@ -10,6 +10,9 @@ export const pushApi = {
     client.post('/api/push/subscriptions/status/', { endpoint }).then((r) => r.data),
   unsubscribe: (endpoint) =>
     client.delete('/api/push/subscriptions/', { data: { endpoint } }).then((r) => r.data),
+  // This device has seen these alerts (alarm keys): their reminder pushes skip it
+  seen: (endpoint, keys) =>
+    client.post('/api/push/subscriptions/seen/', { endpoint, keys }, BACKGROUND).then((r) => r.data),
   test: (endpoint, delaySeconds) =>
     client
       .post('/api/push/subscriptions/test/', { endpoint, delay_seconds: delaySeconds })

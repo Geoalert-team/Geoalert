@@ -151,3 +151,68 @@ describe('push-sw.js: the page a tap opens knows the alarm was seen', () => {
     );
   });
 });
+
+describe('push-sw.js: a tapped or swiped-away alert is seen, so its reminders stop', () => {
+  const zone = '3f2b8c1e-9a4d-4e6f-8b2a-1c3d5e7f9a0b';
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/abc';
+  function worker(tabs = []) {
+    const loaded = loadWorker(tabs);
+    loaded.self.registration.pushManager = { getSubscription: jest.fn().mockResolvedValue({ endpoint }) };
+    loaded.self.fetch = jest.fn().mockResolvedValue({ ok: true });
+    return loaded;
+  }
+  const told = (key) => ['/api/push/subscriptions/seen/', {
+    method: 'POST',
+    credentials: 'omit',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint, keys: [key] }),
+  }];
+
+  it('swiping an alert away tells the server, without cookies', async () => {
+    const { self, handlers } = worker();
+    const ev = waiter();
+    ev.notification = { data: { url: '/', alarm: { sound: 'Orange', key: `${zone}:Orange` } } };
+    handlers.notificationclose(ev);
+    await ev.promise;
+    expect(self.fetch).toHaveBeenCalledWith(...told(`${zone}:Orange`));
+  });
+
+  it('tapping an alert tells the server and still opens the page', async () => {
+    const { self, handlers } = worker();
+    const ev = waiter();
+    ev.notification = { close: jest.fn(), data: { url: '/map', alarm: { sound: 'Red', key: `${zone}:Red` } } };
+    handlers.notificationclick(ev);
+    await ev.promise;
+    expect(self.fetch).toHaveBeenCalledWith(...told(`${zone}:Red`));
+    expect(self.clients.openWindow).toHaveBeenCalled();
+  });
+
+  it('all-clears, tests and notifications without a key tell nothing', async () => {
+    const { self, handlers } = worker();
+    for (const alarm of [{ sound: 'clear', key: `${zone}:clear` }, { sound: 'Green', key: `test:${zone}` }, null]) {
+      const ev = waiter();
+      ev.notification = { data: { url: '/', alarm } };
+      handlers.notificationclose(ev);
+      await ev.promise;
+    }
+    expect(self.fetch).not.toHaveBeenCalled();
+  });
+
+  it('a failed request never fails the tap', async () => {
+    const { self, handlers } = worker();
+    self.fetch.mockRejectedValue(new TypeError('offline'));
+    const ev = waiter();
+    ev.notification = { close: jest.fn(), data: { url: '/map', alarm: { sound: 'Red', key: `${zone}:Red` } } };
+    handlers.notificationclick(ev);
+    await expect(ev.promise).resolves.toBeDefined();
+    expect(self.clients.openWindow).toHaveBeenCalled();
+
+    self.registration.pushManager.getSubscription.mockResolvedValue(null);
+    self.fetch.mockClear();
+    const close = waiter();
+    close.notification = { data: { alarm: { sound: 'Red', key: `${zone}:Red` } } };
+    handlers.notificationclose(close);
+    await close.promise;
+    expect(self.fetch).not.toHaveBeenCalled();
+  });
+});

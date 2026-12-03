@@ -14,7 +14,7 @@ from utils.security_cache import security_cache
 from .config import push_enabled
 from .models import PushSubscription
 from .outbox import queue_push
-from .serializers import EndpointSerializer, SubscribeSerializer, TestPushSerializer
+from .serializers import EndpointSerializer, SeenSerializer, SubscribeSerializer, TestPushSerializer
 
 OFF = {'detail': 'Push is not available.'}
 
@@ -102,6 +102,31 @@ class SubscriptionStatusView(PushBaseView):
             'staff': user_id is not None,
             'yours': user_id is not None and request.user.is_authenticated and user_id == request.user.id,
         })
+
+
+# How many seen alarm keys a device keeps; older ones have no reminders left
+SEEN_KEPT = 30
+
+
+class SeenView(PushBaseView):
+    """
+    POST {endpoint, keys}: this device has seen these alerts (the notification
+    tapped or swiped away, or Stop pressed on the site), so their reminder
+    pushes skip it. Asked without a session by the service worker.
+    """
+    throttle_scope = 'push-seen'
+
+    def post(self, request):
+        ser = SeenSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        sub = PushSubscription.objects.filter(endpoint=ser.validated_data['endpoint']).first()
+        if sub is None:
+            return Response({'detail': 'Unknown subscription.'}, status=status.HTTP_404_NOT_FOUND)
+        new = [k for k in dict.fromkeys(ser.validated_data['keys']) if k not in sub.seen_keys]
+        if new:
+            sub.seen_keys = (list(sub.seen_keys) + new)[-SEEN_KEPT:]
+            sub.save(update_fields=['seen_keys'])
+        return Response({'ok': True})
 
 
 class TestPushView(PushBaseView):

@@ -279,6 +279,9 @@ REST_FRAMEWORK = {
         'push-test': '20/hour',
         # Each opening of a bell panel asks once
         'push-status': '120/hour',
+        # A tapped or swiped-away notification, Stop, or a bell opened; a
+        # whole office shares one address
+        'push-seen': '600/hour',
     },
 }
 

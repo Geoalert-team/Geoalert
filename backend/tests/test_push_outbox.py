@@ -260,7 +260,9 @@ class PushOutboxTests(FireSetupMixin, TestCase):
                 mock.patch('apps.push.outbox.time.sleep', side_effect=lambda s: events.append(('sleep', s))):
             with self.captureOnCommitCallbacks(execute=True):
                 queue_push('alert', {'title': 't'}, barangays=[self.home], delay_seconds=5)
-        self.assertEqual(events, [('sleep', 5), 'webpush'])
+        # Then each reminder's thread waits for its time (2, 4 and 6 minutes);
+        # with the clock not moved on, none of them is due, so none is sent
+        self.assertEqual(events, [('sleep', 5), 'webpush', ('sleep', 120.0), ('sleep', 240.0), ('sleep', 360.0)])
 
         events.clear()
         with mock.patch('apps.push.outbox.time.sleep', side_effect=lambda s: events.append(('sleep', s))):

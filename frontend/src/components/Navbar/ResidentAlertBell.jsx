@@ -161,7 +161,7 @@ export default function ResidentAlertBell() {
   function toggle() {
     if (!open) {
       setFreshIds(new Set(unseen.map((a) => a.id)));
-      alarm.seenNow();
+      alarm.seenNow((alerts || []).map(alertKey));
     }
     setOpen((o) => !o);
   }

@@ -152,6 +152,19 @@ class EndpointSerializer(serializers.Serializer):
     endpoint = serializers.CharField(max_length=MAX_ENDPOINT_LENGTH)
 
 
+# An alert's alarm key: '<zone id>:<severity>'. All-clears and tests have no reminders.
+ALERT_KEY = r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(Red|Orange|Green)$'
+MAX_SEEN_KEYS = 20
+
+
+class SeenSerializer(serializers.Serializer):
+    endpoint = serializers.CharField(max_length=MAX_ENDPOINT_LENGTH)
+    keys = serializers.ListField(
+        child=serializers.RegexField(ALERT_KEY, max_length=64),
+        min_length=1, max_length=MAX_SEEN_KEYS,
+    )
+
+
 class TestPushSerializer(serializers.Serializer):
     endpoint = serializers.CharField(max_length=MAX_ENDPOINT_LENGTH)
     delay_seconds = serializers.IntegerField(min_value=0, max_value=30, required=False, default=0)

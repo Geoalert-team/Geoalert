@@ -1,12 +1,14 @@
 import {
   pushSupport, urlBase64ToUint8Array, turnOnPush, turnOffPush, sendTestPush, forgetStaffPush,
-  serverStatus, serverReason, activeRegistration,
+  serverStatus, serverReason, activeRegistration, markSeen, resetSeenMemory,
 } from './pushClient';
 import { readPushAudience, writePushAudience } from '../alarm/memory';
 import { pushApi } from '../api/pushApi';
 
 jest.mock('../api/pushApi', () => ({
-  pushApi: { key: jest.fn(), subscribe: jest.fn(), unsubscribe: jest.fn(), test: jest.fn(), status: jest.fn() },
+  pushApi: {
+    key: jest.fn(), subscribe: jest.fn(), unsubscribe: jest.fn(), test: jest.fn(), status: jest.fn(), seen: jest.fn(),
+  },
 }));
 
 const CHROME = 'Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36';
@@ -275,6 +277,37 @@ describe('turn on and off', () => {
     pushApi.test.mockClear();
     await sendTestPush(5);
     expect(pushApi.test).not.toHaveBeenCalled();
+  });
+
+  it('markSeen tells the server the alert keys this device saw, once each, and never throws', async () => {
+    resetSeenMemory();
+    const Z = '581cf4b2-549c-4667-9469-5336b58344d8';
+    const endpoint = 'https://fcm.googleapis.com/x';
+    pushApi.seen.mockResolvedValue({ ok: true });
+    // All-clears, tests and anything not an alert key have no reminders
+    await markSeen([`${Z}:Orange`, `${Z}:clear`, `test:${Z}`, 'z9:Red', `${Z}:Orange`]);
+    expect(pushApi.seen).toHaveBeenCalledTimes(1);
+    expect(pushApi.seen).toHaveBeenCalledWith(endpoint, [`${Z}:Orange`]);
+
+    // Already told from this page; an event instead of keys; nothing to tell
+    pushApi.seen.mockClear();
+    await markSeen([`${Z}:Orange`]);
+    await markSeen(new Event('pointerdown'));
+    await markSeen([]);
+    expect(pushApi.seen).not.toHaveBeenCalled();
+
+    // No subscription on this browser: nothing to ask
+    pushManager.getSubscription.mockResolvedValue(null);
+    await markSeen([`${Z}:Red`]);
+    expect(pushApi.seen).not.toHaveBeenCalled();
+
+    // A failure never throws, and the key is tried again next time
+    pushManager.getSubscription.mockResolvedValue(subscription);
+    pushApi.seen.mockRejectedValue(new Error('offline'));
+    await expect(markSeen([`${Z}:Red`])).resolves.toBeUndefined();
+    pushApi.seen.mockResolvedValue({ ok: true });
+    await markSeen([`${Z}:Red`]);
+    expect(pushApi.seen).toHaveBeenLastCalledWith(endpoint, [`${Z}:Red`]);
   });
 
   it('a refused test alert says why: the hourly limit and when to try again, or the reason', async () => {

@@ -53,12 +53,36 @@ function withSeenKey(url, alarm) {
   return safeUrl(base + sep + 'alarm_seen=' + encodeURIComponent(key) + hash);
 }
 
+// A tapped or swiped-away alert has been seen on this device: the server sends
+// it no more reminders. Only an alert's key ('<zone id>:<severity>'); no cookies,
+// so a signed-in session's CSRF check doesn't apply. Never fails the event.
+const ALERT_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(Red|Orange|Green)$/;
+function markSeen(alarm) {
+  const key = alarm && typeof alarm.key === 'string' ? alarm.key : '';
+  if (!ALERT_KEY.test(key)) return Promise.resolve();
+  return Promise.resolve()
+    .then(() => self.registration.pushManager.getSubscription())
+    .then((sub) => sub && self.fetch('/api/push/subscriptions/seen/', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: sub.endpoint, keys: [key] }),
+    }))
+    .catch(() => undefined);
+}
+
+self.addEventListener('notificationclose', (event) => {
+  const data = event.notification.data || {};
+  event.waitUntil(markSeen(data.alarm));
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const url = safeUrl(data.url);
   const opened = withSeenKey(url, data.alarm);
-  event.waitUntil(
+  const seen = markSeen(data.alarm);
+  event.waitUntil(Promise.all([seen,
     self.clients
       .matchAll({ type: 'window', includeUncontrolled: true })
       .then((list) => {
@@ -70,6 +94,6 @@ self.addEventListener('notificationclick', (event) => {
           });
         }
         return self.clients.openWindow(opened);
-      })
-  );
+      }),
+  ]));
 });

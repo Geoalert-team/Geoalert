@@ -5,6 +5,9 @@ import { AlarmProvider, useAlarm } from './AlarmContext';
 import AlarmBanner from './AlarmBanner';
 import AlarmSoundRow from './AlarmSoundRow';
 import { hasRung, writeSoundOn, SOUND_KEY } from './memory';
+import { markSeen } from '../push/pushClient';
+
+jest.mock('../push/pushClient', () => ({ markSeen: jest.fn() }));
 
 // Another tab, as far as this one can tell: what it posts, and a way to receive
 class FakeChannel {
@@ -96,6 +99,7 @@ const swMessage = (data) => act(async () => {
 beforeAll(() => { global.IS_REACT_ACT_ENVIRONMENT = true; });
 beforeEach(() => {
   window.localStorage.clear();
+  markSeen.mockClear();
   FakeChannel.all = [];
   global.BroadcastChannel = FakeChannel;
   Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: new EventTarget() });
@@ -251,6 +255,31 @@ test('a held ring older than two minutes is dropped on the next tap', async () =
   expect(player.play).not.toHaveBeenCalled();
   expect(alarm.pending).toBeNull();
   expect(banner(el)).toBeNull();
+});
+
+test("Stop and opening a bell tell the server what was seen here, so this device's reminders stop", async () => {
+  const player = fakePlayer();
+  const el = await render({ player });
+  await act(() => alarm.offer([ev('z9:Red', 'Red'), ev('a1:Green', 'Green')]));
+  await act(async () => { button(el, 'Stop').click(); });
+  expect(markSeen).toHaveBeenCalledTimes(1);
+  expect(markSeen).toHaveBeenCalledWith(['z9:Red', 'a1:Green']);
+
+  // A bell opened with nothing ringing: the alerts it shows are seen
+  markSeen.mockClear();
+  await act(async () => { alarm.seenNow(['k1:Orange', 'k2:Green']); });
+  expect(markSeen).toHaveBeenCalledTimes(1);
+  expect(markSeen).toHaveBeenCalledWith(['k1:Orange', 'k2:Green']);
+
+  // A pointer handler passes its event, not keys; nothing rang, so nothing is told
+  markSeen.mockClear();
+  await act(async () => { alarm.seenNow(new Event('pointerdown')); });
+  expect(markSeen).not.toHaveBeenCalled();
+
+  // A stop that came from another tab is that tab's to report
+  await act(() => alarm.offer([ev('z3:Orange', 'Orange')]));
+  await act(async () => { channel().receive({ type: 'stop' }); });
+  expect(markSeen).not.toHaveBeenCalled();
 });
 
 test('Stop and Escape end the ring and tell other tabs', async () => {

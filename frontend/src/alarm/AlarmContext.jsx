@@ -3,6 +3,7 @@ import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 import { createSoundPlayer, loudest, SOUND_ORDER } from "./sounds";
 import { claim, hasRung, markRung, readSoundOn, SOUND_KEY, writeSoundOn } from "./memory";
 import { ALARM_SEEN_PARAM, pushRingEvent, seenAlarmKey } from "./ringRules";
+import { markSeen } from "../push/pushClient";
 
 /**
  * The alarm for the whole app. It sits in App.jsx above the routes because
@@ -160,10 +161,15 @@ export function AlarmProvider({ children, player: injected, channelName = "geoal
   }, [sound, showRinging]);
 
   // Ends the sound, the banner and any held ring. Tells the other tabs,
-  // unless the stop came from one of them.
+  // unless the stop came from one of them. A stop here (Stop, or opening a
+  // bell) means the person has seen what rang, so this device's reminder
+  // pushes for it stop too.
   const end = useCallback((tellOthers) => {
     clearTimeout(tapTimer.current);
     const showing = ringingRef.current || heldRef.current;
+    if (tellOthers && showing) {
+      markSeen([...(ringingRef.current || []), ...(heldRef.current || []).map((h) => h.event)].map((e) => e.key));
+    }
     stopSound();
     if (ringingRef.current) showRinging(null);
     if (heldRef.current) hold(null);
@@ -172,8 +178,13 @@ export function AlarmProvider({ children, player: injected, channelName = "geoal
 
   const stop = useCallback(() => end(true), [end]);
 
-  // Opening a bell counts as seeing its alerts
-  const seenNow = stop;
+  // Opening a bell counts as seeing its alerts: the ring stops, and the
+  // alerts it shows (`keys`, their alarm keys) send this device no more
+  // reminders. A pointer or key handler passes its event, not keys.
+  const seenNow = useCallback((keys) => {
+    end(true);
+    if (Array.isArray(keys) && keys.length > 0) markSeen(keys);
+  }, [end]);
 
   // Held events still fresh ring (the loudest plays); stale ones are dropped without a sound
   const playHeld = useCallback(() => {

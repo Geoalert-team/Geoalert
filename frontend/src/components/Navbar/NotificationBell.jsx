@@ -193,7 +193,7 @@ export default function NotificationBell() {
         aria-haspopup="dialog"
         aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}
         onClick={() => {
-          if (!open) alarm.seenNow();
+          if (!open) alarm.seenNow(unreadAlarmKeys);
           setOpen((o) => !o);
         }}
         onPointerDown={alarm.seenNow}

@@ -83,6 +83,31 @@ export async function currentSubscription() {
   }
 }
 
+// An alert's alarm key ('<zone id>:<severity>'); all-clears and tests have no reminders
+const ALERT_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(Red|Orange|Green)$/;
+const toldSeen = new Set(); // keys already sent from this page, so a bell opened again asks nothing
+
+// Tells the server this device has seen these alerts, so their reminder pushes
+// stop here. Fire and forget: never throws, and asks nothing without a subscription.
+export async function markSeen(keys) {
+  try {
+    const fresh = [...new Set(Array.isArray(keys) ? keys : [])]
+      .filter((k) => typeof k === 'string' && ALERT_KEY.test(k) && !toldSeen.has(k))
+      .slice(0, 20);
+    if (fresh.length === 0 || typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+    const reg = await getRegistration();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (!sub) return;
+    await pushApi.seen(sub.endpoint, fresh);
+    fresh.forEach((k) => toldSeen.add(k));
+  } catch { /* the reminders just keep coming */ }
+}
+
+// For tests: forget what this page has told the server
+export function resetSeenMemory() {
+  toldSeen.clear();
+}
+
 // What the server holds for this browser's subscription ({ subscribed, staff,
 // yours }), or null when it couldn't be asked. A browser keeps a subscription
 // the server never saved or has since dropped, so "On" waits for this.

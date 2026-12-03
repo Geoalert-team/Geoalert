@@ -22,6 +22,9 @@ class PushSubscription(models.Model):
     # Empty means every hazard type.
     hazard_type_ids = ArrayField(models.IntegerField(), default=list, blank=True)
     failures = models.IntegerField(default=0)
+    # Alarm keys ('<zone id>:<severity>') this device has seen: tapped, swiped
+    # away, or stopped on the site. Their reminders skip it. The latest few only.
+    seen_keys = ArrayField(models.CharField(max_length=64), default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     last_sent_at = models.DateTimeField(null=True, blank=True)
@@ -33,7 +36,8 @@ class PushSubscription(models.Model):
 class PushMessage(models.Model):
     """The send log and outbox: one row per push to send."""
 
-    KIND_CHOICES = [('alert', 'alert'), ('clear', 'clear'), ('test', 'test')]
+    # remind: an alert sent again (outbox.REMINDERS times) so a closed site's phone sounds again
+    KIND_CHOICES = [('alert', 'alert'), ('clear', 'clear'), ('test', 'test'), ('remind', 'remind')]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     kind = models.CharField(max_length=10, choices=KIND_CHOICES)
@@ -58,6 +62,8 @@ class PushMessage(models.Model):
         on_delete=models.CASCADE, related_name='+',
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # Not sent before this (a reminder's time); null means at once
+    send_after = models.DateTimeField(null=True, blank=True)
     claimed_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
     attempts = models.IntegerField(default=0)
