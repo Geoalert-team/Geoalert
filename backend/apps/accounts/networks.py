@@ -5,19 +5,16 @@ Each time wrong passwords from one network (IP address) block an account
 (lockout.py's third round), or an email with no account the same way, the
 network takes a strike:
 
-  1st strike  new devices on it are refused for `auth.lock_minutes` (15)
+  1st strike  sign-ins from it are refused for `auth.lock_minutes` (15)
   2nd strike  for twice that (30)
   3rd strike  blocked until a System Administrator unblocks it
 
-"Refused" is for every email, so someone who blocked one account can't go
-on to the next from there. Only devices are refused that have never signed
-in to the account being tried: staff phones and computers on the same
-network that have (devices.py) go on signing in, so an office or a mobile
-network that shares one address isn't locked out with them. A refusal that
+"Refused" is for every email and every device on that network, so someone
+who blocked one account can't go on to the next from there. A refusal that
 ran out a day ago is forgotten, as an account's lock is.
 
 An administrator can also block a network by hand (NETWORK_BLOCKED), with
-the same effect as the third strike: new devices refused until unblocked.
+the same effect as the third strike: sign-ins refused until unblocked.
 
 Kept in the audit log, which a deploy doesn't wipe: NETWORK_REFUSED, one
 entry per strike, NETWORK_BLOCKED for a block by hand, and NETWORK_UNBLOCKED
@@ -124,21 +121,19 @@ def state(ip, now=None):
 
 
 def refusal(ip, now=None):
-    """What a new device on a refused network is told, or None when the network is clear."""
+    """What a sign-in on a refused network is told, or None when the network is clear."""
     now = now or timezone.now()
     _, until = state(ip, now)
     if until is None or until <= now:
         return None
     if is_blocked_until(until):
-        return {'error': 'Sign-ins from new phones and computers on this network are blocked because the '
-                         'wrong password was entered too many times. You can still sign in on the phone '
-                         'or computer you usually use for GeoAlert, or ask a System Administrator to '
-                         'unblock this network.', 'code': 'network_blocked'}
+        return {'error': 'Sign-ins from this network are blocked because the wrong password was entered '
+                         'too many times. Ask a System Administrator to unblock this network.',
+                'code': 'network_blocked'}
     from math import ceil
     left = max(1, ceil((until - now).total_seconds() / 60))
-    return {'error': f'The wrong password was entered too many times on this network. New phones and '
-                     f'computers can try again in {left} minute{"" if left == 1 else "s"}. The phone or '
-                     f'computer you usually use for GeoAlert can sign in now.',
+    return {'error': f'The wrong password was entered too many times on this network. '
+                     f'Try again in {left} minute{"" if left == 1 else "s"}.',
             'code': 'network_refused'}
 
 
@@ -155,7 +150,7 @@ def strike(request, ip, email):
     minutes = round_minutes(count)
     words = 'blocked until an administrator unblocks it' if minutes is None else f'refused for {minutes} minutes'
     log_event(request, REFUSED, TABLE, ip,
-              f'Strike {count}: wrong passwords from {ip} blocked {email}; new devices on it {words}')
+              f'Strike {count}: wrong passwords from {ip} blocked {email}; sign-ins from it {words}')
     _forget(ip)
     result = state(ip)
     if is_blocked_until(result[1]):
@@ -165,7 +160,7 @@ def strike(request, ip, email):
 
 def block(request, ip):
     """
-    An administrator blocks the network for new devices until one unblocks
+    An administrator blocks sign-ins from the network until one unblocks
     it. False when it was blocked already, and nothing is written.
     """
     from utils.audit import log_event
@@ -283,8 +278,8 @@ def _tell_admins(ip, email):
     admins = User.objects.filter(is_active=True, role__name='System_Admin')
     Notification.objects.bulk_create([
         Notification(recipient=admin, category=Notification.SECURITY,
-                     content=f'The network {ip} was blocked for new devices after it blocked a third account '
-                             f'({email}). Staff devices that signed in there before still work. Unblock it '
-                             f'from Users on the admin dashboard.')
+                     content=f'Sign-ins from the network {ip} were blocked after it blocked a third account '
+                             f'({email}). Staff on that network can\'t sign in until you unblock it from '
+                             f'Users on the admin dashboard.')
         for admin in admins
     ])

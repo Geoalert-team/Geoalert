@@ -17,10 +17,9 @@ that ran out more than a day ago is forgotten too, so a few typos weeks apart
 never add up to a block.
 
 Wrong 2FA codes come in here as well (views.py counts every few as one wrong
-password). The ladder holds back only devices the account has never signed
-in on: one it has signed in on is trusted and goes on signing in, so a lock
-can't be used to keep the owner out (devices.py). The per-address limit
-across all accounts is separate: utils/login_throttle.py.
+password). A lock holds back every device alike, so the owner gets back
+in with "Forgot password" or an administrator's unlock. The per-address
+limit across all accounts is separate: utils/login_throttle.py.
 
 Stored in the two fields the account already has, so no migration: a block
 is a lock that runs to BLOCKED_UNTIL.

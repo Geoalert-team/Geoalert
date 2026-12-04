@@ -117,7 +117,7 @@ class SignInLadderTests(TestCase):
         self.wrong_round()
         self.user.refresh_from_db()
         self.assertTrue(lockout.is_blocked(self.user))
-        # Even the right password is refused now, from any new device; on the
+        # Even the right password is refused now, from any device; on the
         # network the wrong passwords came from, every email is (networks.py)
         response = self.sign_in(PASSWORD, elsewhere=True)
         self.assertEqual((response.status_code, response.json()['code']), (423, 'account_blocked'))
@@ -193,97 +193,32 @@ class SignInLadderTests(TestCase):
 
 
 @override_settings(CACHES=LOCMEM)
-class TrustedDeviceTests(TestCase):
-    """devices.py: the lock holds back unknown devices, never the owner's own."""
+class NoTrustedDeviceTests(TestCase):
+    """A browser that signed in before gets no way past a lock."""
 
     def setUp(self):
         cache.clear()
         role = Role.objects.get_or_create(name='DRRMO_Officer')[0]
         self.user = User.objects.create_user(email='officer@test.ph', password=PASSWORD, full_name='Officer',
                                              role=role)
-        self.other = User.objects.create_user(email='other@test.ph', password=PASSWORD, full_name='Other',
-                                              role=role)
-        self.owner = Client()      # the officer's own phone
-        self.stranger = Client()   # someone else, anywhere
+        self.owner = Client()
 
-    def sign_in(self, client, password, user=None, **extra):
-        return client.post('/api/auth/login/', {'email': (user or self.user).email, 'password': password},
-                           content_type='application/json', **extra)
+    def sign_in(self, password):
+        return self.owner.post('/api/auth/login/', {'email': self.user.email, 'password': password},
+                               content_type='application/json')
 
-    def block(self):
+    def test_a_device_that_signed_in_before_is_refused_while_blocked(self):
+        response = self.sign_in(PASSWORD)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('geoalert_device', response.cookies)
         User.objects.filter(pk=self.user.pk).update(failed_login_count=15, locked_until=lockout.BLOCKED_UNTIL)
-
-    def test_the_owners_device_still_signs_in_while_the_account_is_blocked(self):
-        self.assertEqual(self.sign_in(self.owner, PASSWORD).status_code, 200)  # trusted from now on
-        self.assertIn('geoalert_device', self.owner.cookies)
-        # Someone else blocks it, round by round, from their own device
-        for _ in range(3):
-            User.objects.filter(pk=self.user.pk).update(locked_until=timezone.now() - timedelta(seconds=1))
-            cache.clear()  # the per-network limit is a separate guard
-            for _ in range(5):
-                self.sign_in(self.stranger, 'Wrong-pass-123')
-        self.user.refresh_from_db()
-        self.assertTrue(lockout.is_blocked(self.user))
-        self.assertEqual(self.sign_in(Client(), PASSWORD, REMOTE_ADDR='10.9.8.7').json()['code'],
-                         'account_blocked')
-        self.assertEqual(self.sign_in(self.stranger, PASSWORD).json()['code'], 'network_refused')
-        # The owner on their own phone isn't kept out, even on the stranger's
-        # network, and the block stays for everyone else
-        self.assertEqual(self.sign_in(self.owner, PASSWORD).status_code, 200)
-        self.user.refresh_from_db()
-        self.assertTrue(lockout.is_blocked(self.user))
-        self.assertEqual(self.sign_in(Client(), PASSWORD, REMOTE_ADDR='10.9.8.7').status_code, 423)
-
-    def test_wrong_passwords_on_a_trusted_device_untrust_it_for_good(self):
-        self.sign_in(self.owner, PASSWORD)
-        self.block()
-        for _ in range(5):
-            self.assertEqual(self.sign_in(self.owner, 'Wrong-pass-123').status_code, 401)
-        self.user.refresh_from_db()
-        self.assertEqual(self.user.failed_login_count, 15)  # counted on the device, not the account
-        self.assertTrue(AuditLog.objects.filter(action='DEVICE_UNTRUSTED').exists())
-        cache.clear()  # a deploy wipes the file cache: the audit log keeps it untrusted
-        self.assertEqual(self.sign_in(self.owner, PASSWORD).status_code, 423)
-
-    def test_a_forged_cookie_or_another_accounts_trusts_nothing(self):
-        self.block()
-        self.stranger.cookies['geoalert_device'] = 'made-up'
-        self.assertEqual(self.sign_in(self.stranger, PASSWORD).status_code, 423)
-        # Signed in to another account on this browser: not a device of this one
-        self.assertEqual(self.sign_in(self.stranger, PASSWORD, self.other).status_code, 200)
-        self.assertEqual(self.sign_in(self.stranger, PASSWORD).status_code, 423)
-
-    def test_a_device_stays_trusted_for_ninety_days(self):
-        from django.core import signing
-        from apps.accounts import devices
-        from django.test import RequestFactory
-        import time
-
-        def request_with(issued):
-            request = RequestFactory().get('/')
-            request.COOKIES[devices.COOKIE] = signing.dumps([[str(self.user.id), 'n0nce', issued]],
-                                                            salt=devices.SALT)
-            return request
-        self.assertEqual(devices.trusted(request_with(time.time() - 89 * 86400), self.user), 'n0nce')
-        self.assertIsNone(devices.trusted(request_with(time.time() - 91 * 86400), self.user))
-
-    def test_with_2fa_the_owners_device_signs_in_while_blocked(self):
-        import pyotp
-        secret = pyotp.random_base32()
-        User.objects.filter(pk=self.user.pk).update(two_factor_enabled=True, two_factor_secret=secret)
-        self.assertEqual(self.sign_in(self.owner, PASSWORD).json(), {'require_2fa': True})
-        code = lambda: self.owner.post('/api/auth/2fa/verify/', {'code': pyotp.TOTP(secret).now()},  # noqa: E731
-                                       content_type='application/json')
-        self.assertEqual(code().status_code, 200)
-        self.block()
-        cache.clear()  # used codes are remembered; this is a later sign-in
-        self.assertEqual(self.sign_in(self.owner, PASSWORD).json(), {'require_2fa': True})
-        self.assertEqual(code().status_code, 200)
+        response = self.sign_in(PASSWORD)
+        self.assertEqual((response.status_code, response.json()['code']), (423, 'account_blocked'))
 
 
 @override_settings(CACHES=LOCMEM)
 class NetworkLadderTests(TestCase):
-    """networks.py: a network that blocks accounts is refused for new devices, 15 min, 30 min, blocked."""
+    """networks.py: a network that blocks accounts is refused for sign-ins, 15 min, 30 min, blocked."""
 
     def setUp(self):
         cache.clear()
@@ -314,15 +249,15 @@ class NetworkLadderTests(TestCase):
             created_at=timezone.now() - timedelta(minutes=minutes))
         cache.clear()
 
-    def test_fifteen_minutes_then_thirty_then_blocked_for_every_email_on_new_devices(self):
+    def test_fifteen_minutes_then_thirty_then_blocked_for_every_email_and_device(self):
         self.block(self.users[1])
         # The stranger can't go on to the next email from this network
         response = self.sign_in(self.stranger, self.users[2], 'Wrong-pass-123')
         self.assertEqual((response.status_code, response.json()['code']), (429, 'network_refused'))
         self.assertIn('15 minutes', response.json()['error'])
-        # A new device of anyone's is refused too, but the owner's own phone isn't
+        # Anyone's device is refused too, even one that signed in there before
         self.assertEqual(self.sign_in(Client(), self.users[3], PASSWORD).status_code, 429)
-        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).status_code, 200)
+        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).status_code, 429)
 
         self.time_passes(16)
         self.block(self.users[2])
@@ -332,10 +267,10 @@ class NetworkLadderTests(TestCase):
         self.block(self.users[3])
         response = self.sign_in(self.stranger, self.users[1], 'x')
         self.assertEqual(response.json()['code'], 'network_blocked')
-        self.assertTrue(Notification.objects.filter(recipient=self.admin, content__contains='was blocked for new devices').exists())
+        self.assertTrue(Notification.objects.filter(recipient=self.admin, content__contains='were blocked after it blocked a third account').exists())
         self.time_passes(60 * 24 * 5)  # blocked stays blocked, days later
         self.assertEqual(self.sign_in(Client(), self.users[3], PASSWORD).json()['code'], 'network_blocked')
-        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).status_code, 200)
+        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).json()['code'], 'network_blocked')
 
     def test_an_admin_unblocks_a_network(self):
         from apps.accounts import networks
@@ -364,13 +299,13 @@ class NetworkLadderTests(TestCase):
         from apps.accounts import networks
         self.assertEqual(self.admin_post('block', 'nonsense').status_code, 400)
         self.assertEqual(self.admin_post('block', '127.0.0.1').status_code, 200)
-        # New devices are refused for every email, with an account or without
+        # Every device is refused for every email, with an account or without
         self.assertEqual(self.sign_in(Client(), self.users[1], PASSWORD).json()['code'], 'network_blocked')
         response = Client().post('/api/auth/login/', {'email': 'nobody@test.ph', 'password': 'x'},
                                  content_type='application/json')
         self.assertEqual(response.json()['code'], 'network_blocked')
-        # but a device that signed in there before still gets in
-        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).status_code, 200)
+        # a device that signed in there before too
+        self.assertEqual(self.sign_in(self.owner, self.users[0], PASSWORD).json()['code'], 'network_blocked')
         row = networks.listing()[0]
         self.assertEqual((row['ip'], row['status'], row['by_admin']), ('127.0.0.1', 'blocked', True))
         # Blocking it again writes nothing new

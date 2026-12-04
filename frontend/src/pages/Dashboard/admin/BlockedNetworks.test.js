@@ -79,7 +79,7 @@ test('unblocks a network after showing what was tried from it', async () => {
   expect(dialog().textContent).toContain('No account has signed in successfully from here');
   await click(button(dialog(), 'Unblock'));
   expect(adminApi.networks.unblock).toHaveBeenCalledWith('203.0.113.5');
-  expect(notify).toHaveBeenCalledWith('New devices on 203.0.113.5 can sign in again.');
+  expect(notify).toHaveBeenCalledWith('Sign-ins from 203.0.113.5 are allowed again.');
   expect(adminApi.networks.list).toHaveBeenCalledTimes(2); // reloaded
 });
 
@@ -92,13 +92,13 @@ test('blocks a clear network from its row, warning when it is your own', async (
   expect(dialog().textContent).toContain('Nicola Lumosbog signed in from here before');
   await click(button(dialog(), 'Block'));
   expect(adminApi.networks.block).toHaveBeenCalledWith('198.51.100.7');
-  expect(notify).toHaveBeenCalledWith('New devices on 198.51.100.7 are blocked.');
+  expect(notify).toHaveBeenCalledWith('Sign-ins from 198.51.100.7 are blocked.');
 });
 
 test('blocks a network by its address, and says why one is refused', async () => {
   adminApi.networks.block
     .mockRejectedValueOnce({ data: { ip: 'Not a network address.' } })
-    .mockResolvedValueOnce({ message: 'New devices on 192.0.2.9 are blocked.' });
+    .mockResolvedValueOnce({ message: 'Sign-ins from 192.0.2.9 are blocked.' });
   const notify = jest.fn();
   const el = await render([], notify);
   expect(el.textContent).toContain('No network is blocked');
@@ -120,6 +120,6 @@ test('blocks a network by its address, and says why one is refused', async () =>
   await type(' 192.0.2.9 ');
   await click(button(dialog(), 'Block'));
   expect(adminApi.networks.block).toHaveBeenLastCalledWith('192.0.2.9');
-  expect(notify).toHaveBeenCalledWith('New devices on 192.0.2.9 are blocked.');
+  expect(notify).toHaveBeenCalledWith('Sign-ins from 192.0.2.9 are blocked.');
   expect(dialog()).toBeNull();
 });

@@ -43,7 +43,7 @@ export const adminApi = {
     unlock: (id) =>
       client.post(`/api/admin-dashboard/users/${id}/unlock/`).then((r) => r.data),
   },
-  // Networks blocked or refused for new devices, or with failed sign-ins lately,
+  // Networks blocked or refused for sign-ins, or with failed sign-ins lately,
   // with the accounts tried from each
   networks: {
     list: () => client.get('/api/admin-dashboard/networks/').then((r) => r.data),

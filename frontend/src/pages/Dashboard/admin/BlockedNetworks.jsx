@@ -5,11 +5,10 @@ import { ConfirmDialog, Icon, Modal, RoleBadge, fieldErrors, formatDateTime, tim
 /**
  * Networks (IP addresses) and their sign-in attempts (backend
  * apps/accounts/networks.py). A network whose wrong passwords block accounts
- * is refused for new devices: 15 minutes after the first account, 30 after
+ * is refused for sign-ins: 15 minutes after the first account, 30 after
  * the second, blocked after the third until an admin unblocks it here. An
  * admin can also block one by hand, from its row or by typing its address.
- * Devices that signed in there before are never refused, so a block only
- * holds back new devices. Each row opens to the emails tried from it and the
+ * A block holds back every device on that network. Each row opens to the emails tried from it and the
  * accounts that signed in there fine, to tell staff typing badly from someone
  * guessing. Shown on the Users tab, under the accounts.
  */
@@ -127,12 +126,11 @@ function confirmMessage(kind, row, yourIp) {
   const { tried, signedIn } = summarise(row);
   const names = listNames(signedIn.map((a) => a.account.name));
   if (kind === 'block') {
-    return `New devices on ${row.ip} will be refused for every account until you unblock it. `
-      + 'Phones and computers that signed in there before still work.'
-      + (signedIn.length ? ` ${names} signed in from here before.` : '')
+    return `Sign-ins from ${row.ip} will be refused for every account and device until you unblock it.`
+      + (signedIn.length ? ` ${names} signed in from here before and won't be able to sign in.` : '')
       + (row.ip === yourIp ? ' This is the network you are on now.' : '');
   }
-  return `New devices on ${row.ip} will be able to sign in again, and its count starts over.`
+  return `Sign-ins from ${row.ip} will be allowed again, and its count starts over.`
     + (tried.length ? ` Emails tried from here: ${listNames(tried.map((a) => a.email))}.` : '')
     + (signedIn.length ? ` Signed in successfully from here: ${names}.`
       : ' No account has signed in successfully from here.')
@@ -153,7 +151,7 @@ function BlockNetworkDialog({ yourIp, onClose, onBlocked }) {
     setBusy(true);
     try {
       const res = await adminApi.networks.block(ip.trim());
-      onBlocked(res?.message || `New devices on ${ip.trim()} are blocked.`);
+      onBlocked(res?.message || `Sign-ins from ${ip.trim()} are blocked.`);
     } catch (err) {
       const errs = fieldErrors(err);
       setError(errs.ip || errs.form || 'That network could not be blocked. Please try again.');
@@ -164,7 +162,7 @@ function BlockNetworkDialog({ yourIp, onClose, onBlocked }) {
   return (
     <Modal
       title="Block a network"
-      subtitle="New devices on it are refused for every account until you unblock it."
+      subtitle="Sign-ins from it are refused for every account and device until you unblock it."
       onClose={onClose}
       width={460}
       labelId="adm-block-network-title"
@@ -192,8 +190,8 @@ function BlockNetworkDialog({ yourIp, onClose, onBlocked }) {
           {error ? <p className="adm-field-error" role="alert">{error}</p> : (
             <p className="adm-field-hint">
               {ip.trim() && ip.trim() === yourIp
-                ? 'This is the network you are on now. Your own devices keep working; other staff here on new devices would be refused.'
-                : 'Phones and computers that signed in there before still work.'}
+                ? 'This is the network you are on now. You and other staff here would not be able to sign in.'
+                : 'Every phone and computer on that network will be refused.'}
             </p>
           )}
         </div>
@@ -234,10 +232,10 @@ export default function BlockedNetworks({ notify }) {
     try {
       if (kind === 'block') {
         await adminApi.networks.block(row.ip);
-        notify?.(`New devices on ${row.ip} are blocked.`);
+        notify?.(`Sign-ins from ${row.ip} are blocked.`);
       } else {
         await adminApi.networks.unblock(row.ip);
-        notify?.(`New devices on ${row.ip} can sign in again.`);
+        notify?.(`Sign-ins from ${row.ip} are allowed again.`);
       }
       setConfirm(null);
       load();
@@ -255,10 +253,10 @@ export default function BlockedNetworks({ notify }) {
         <div>
           <h2>Blocked networks</h2>
           <p>
-            Networks blocked or refused for new devices, and those with failed sign-ins in the last 30 days. Wrong
+            Networks blocked or refused for sign-ins, and those with failed sign-ins in the last 30 days. Wrong
             passwords that block accounts refuse a network for 15 minutes, then 30, then until you unblock it.
-            Open a network to see which accounts were tried from it. Staff phones and computers that signed in
-            there before still work.
+            Open a network to see which accounts were tried from it. A blocked network refuses every phone and
+            computer on it.
           </p>
         </div>
         <div className="adm-networks-tools">
